@@ -38,3 +38,10 @@ const memberHtml = '''
     <input name="subscribe-artist-id" value="300">
     <input name="subscribe-status" value="">
   </form>''';
+
+/// Series list on the watch page; the first entry is the video itself.
+const seriesHtml = '''
+  <div id="playlist-scroll">
+    <div class="playlist-hover-wrap"><a href="/watch?v=42"><img src="/a.jpg"></a><div class="title">示例影片</div></div>
+    <div class="playlist-hover-wrap"><a href="/watch?v=43"><img src="/b.jpg"></a><div class="title">第二集</div></div>
+  </div>''';

@@ -45,7 +45,6 @@ typedef BannerItem = ({
   String? video,
 });
 typedef Source = ({String label, String url});
-typedef Comment = ({String author, String avatar, String date, String text});
 typedef PlaylistItem = ({String id, String title, String cover, String count});
 typedef ListChoice = ({String id, String title, bool checked});
 typedef Subscription = ({String userId, String artistId, bool subscribed});
@@ -592,29 +591,6 @@ class Catalog {
     if (user == null || artist == null || status == null) return null;
     if (user.isEmpty || artist.isEmpty) return null;
     return (userId: user, artistId: artist, subscribed: status == '1');
-  }
-
-  Future<List<Comment>> comments(String id) async {
-    final body = jsonDecode(
-      await _get('/loadComment', {'type': 'video', 'id': id}),
-    ) as Map;
-    final root = html
-        .parse(body['comments'] as String? ?? '')
-        .getElementById('comment-start');
-    final result = <Comment>[];
-    final nodes = root?.children.toList() ?? [];
-    for (var i = 0; i < nodes.length; i += 4) {
-      final group = Element.tag('div')..nodes.addAll(nodes.skip(i).take(4));
-      final texts = group.querySelectorAll('.comment-index-text');
-      if (texts.length < 2) continue;
-      result.add((
-        author: _text(texts.first, 'a'),
-        date: _text(texts.first, 'span'),
-        avatar: _image(origin, group.querySelector('img')),
-        text: texts[1].text.trim(),
-      ));
-    }
-    return result;
   }
 
   Future<List<PlaylistItem>> playlists(String user) async {

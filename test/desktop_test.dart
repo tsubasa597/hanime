@@ -21,8 +21,7 @@ Future<LibraryState> mount(WidgetTester tester) async {
       (r) async => http.Response(
         switch (r.url.path) {
           '/' => homeHtml(signedIn: r.headers['Cookie'] == 'sid=test'),
-          '/watch' => videoHtml(),
-          '/loadComment' => '{"comments":""}',
+          '/watch' => '${videoHtml()}$seriesHtml',
           _ => '<div class="content-padding-new">$card</div>',
         },
         200,
@@ -39,6 +38,7 @@ void main() {
   testWidgets('原版宽窗侧栏、搜索筛选、播放分栏与窄窗回退', (tester) async {
     await mount(tester);
     expect(tester.getTopLeft(find.byType(AppBar)).dx, 280);
+    expect(find.text('冲了么'), findsNothing);
     expect(find.text('本期推荐'), findsOneWidget);
     await tester.tap(find.byTooltip('搜索'));
     await tester.pumpAndSettle();
@@ -67,6 +67,27 @@ void main() {
     await tester.tap(find.byTooltip('切换平板布局'));
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(find.text('简介')).dx, greaterThan(750));
+    expect(find.text('留言'), findsNothing);
+    final current = find.widgetWithText(ListTile, '现正播放');
+    await tester.scrollUntilVisible(
+      current,
+      200,
+      scrollable: find
+          .descendant(
+            of: find.ancestor(
+              of: find.text('系列影片'),
+              matching: find.byType(ListView),
+            ),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(tester.widget<ListTile>(current).selected, true);
+    expect(tester.widget<ListTile>(current).onTap, isNull);
+    expect(
+      tester.widget<ListTile>(find.widgetWithText(ListTile, '第二集')).selected,
+      false,
+    );
     tester.view.physicalSize = const Size(390, 720);
     await tester.pumpAndSettle();
     expect(

@@ -213,6 +213,14 @@ class LibraryState extends ChangeNotifier {
     20,
     40,
   ][(slideSensitivity - 1).clamp(0, 8)].toDouble();
+
+  /// Starts playback as soon as the watch page opens.
+  bool get autoPlay => _prefs.getBool('player.autoPlay') ?? true;
+  Future<void> setAutoPlay(bool v) => _put('player.autoPlay', v);
+
+  /// Continues from the position saved in the local watch history.
+  bool get resumePlayback => _prefs.getBool('player.resume') ?? true;
+  Future<void> setResumePlayback(bool v) => _put('player.resume', v);
   bool get bottomProgress => _prefs.getBool('player.bottomProgress') ?? true;
   Future<void> setBottomProgress(bool v) => _put('player.bottomProgress', v);
   String get quality => _prefs.getString('player.quality') ?? '1080P';
@@ -388,13 +396,6 @@ class LibraryState extends ChangeNotifier {
     final rows = [...?_prefs.getStringList(_combinationsKey)]
       ..remove(_encodeCombination(item));
     await _prefs.setStringList(_combinationsKey, rows);
-  }
-
-  List<String> checkIns(String day) =>
-      _prefs.getStringList('checkin.$day') ?? [];
-  Future<void> setCheckIns(String day, List<String> records) async {
-    await _prefs.setStringList('checkin.$day', records);
-    notifyListeners();
   }
 
   Future<void> rememberSearch(String query) async {

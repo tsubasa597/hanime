@@ -118,6 +118,20 @@ class SettingsPage extends StatelessWidget {
                 ),
               ]),
               _Group('播放', [
+                SwitchListTile(
+                  secondary: const Icon(Icons.play_circle_outline),
+                  title: const Text('自动播放'),
+                  subtitle: const Text('进入播放页后自动开始播放'),
+                  value: library.autoPlay,
+                  onChanged: library.setAutoPlay,
+                ),
+                SwitchListTile(
+                  secondary: const Icon(Icons.history),
+                  title: const Text('续播'),
+                  subtitle: const Text('有观看记录时从上次的位置继续'),
+                  value: library.resumePlayback,
+                  onChanged: library.setResumePlayback,
+                ),
                 _Choice(
                   icon: Icons.high_quality_outlined,
                   title: '默认清晰度',

@@ -130,23 +130,32 @@ class _WatchBodyState extends State<_WatchBody> {
           }
         }),
       );
-      saved =
-          widget.library.history
-              .where((e) => e.video.id == detail.item.id)
-              .firstOrNull
-              ?.position ??
-          Duration.zero;
-      _open(widget.library.qualityIndex(detail.sources), start: saved);
+      saved = !widget.library.resumePlayback
+          ? Duration.zero
+          : widget.library.history
+                    .where((e) => e.video.id == detail.item.id)
+                    .firstOrNull
+                    ?.position ??
+                Duration.zero;
+      _open(
+        widget.library.qualityIndex(detail.sources),
+        start: saved,
+        autoplay: widget.library.autoPlay,
+      );
     } catch (_) {
       playbackError = '无法初始化播放器，请检查本机的 media_kit 播放库。';
     }
   }
 
-  Future<void> _open(int index, {Duration? start}) async {
+  /// Opens source [index]. [autoplay] overrides whether playback starts;
+  /// by default a quality switch keeps the current playing state.
+  Future<void> _open(int index, {Duration? start, bool? autoplay}) async {
     final engine = player;
     if (engine == null || opening) return;
     final position = start ?? engine.state.position;
-    final play = start != null || engine.state.playing || playbackError != null;
+    final play =
+        autoplay ??
+        (start != null || engine.state.playing || playbackError != null);
     setState(() {
       opening = true;
       quality = index;
@@ -280,99 +289,96 @@ class _WatchBodyState extends State<_WatchBody> {
   );
 
   @override
-  Widget build(BuildContext context) => DefaultTabController(
-    length: 2,
-    child: LayoutBuilder(
-      builder: (_, box) {
-        final wide = box.maxWidth >= 840 && box.maxWidth > box.maxHeight;
-        if (fullscreen) return _picture();
-        final showRelated = wide && classic && detail.related.isNotEmpty;
-        final info = _DetailTabs(
-          detail: detail,
-          api: api,
-          showRelated: !showRelated,
-          onVideo: _next,
-          onSearch: (text) {
-            player?.pause();
-            openSearch(context, widget.library, text: text);
-          },
-          onLayout: wide
-              ? () {
-                  setState(() {
-                    classic = !classic;
-                    collapsed = false;
-                  });
-                  widget.library.setClassic(classic);
-                }
-              : null,
-        );
-        if (wide && !classic) {
-          return Row(
-            children: [
-              Expanded(flex: 62, child: _picture()),
-              Expanded(flex: 38, child: info),
-            ],
-          );
-        }
-        final mainWidth = showRelated && !collapsed
-            ? box.maxWidth * .62
-            : box.maxWidth;
-        final main = SizedBox(
-          width: mainWidth,
-          child: Column(
-            children: [
-              SizedBox(
-                height: math.min(mainWidth * 9 / 16, box.maxHeight * .62),
-                child: _picture(),
-              ),
-              Expanded(child: info),
-            ],
-          ),
-        );
-        if (!showRelated) return main;
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (_, box) {
+      final wide = box.maxWidth >= 840 && box.maxWidth > box.maxHeight;
+      if (fullscreen) return _picture();
+      final showRelated = wide && classic && detail.related.isNotEmpty;
+      final info = _DetailTabs(
+        detail: detail,
+        api: api,
+        showRelated: !showRelated,
+        onVideo: _next,
+        onSearch: (text) {
+          player?.pause();
+          openSearch(context, widget.library, text: text);
+        },
+        onLayout: wide
+            ? () {
+                setState(() {
+                  classic = !classic;
+                  collapsed = false;
+                });
+                widget.library.setClassic(classic);
+              }
+            : null,
+      );
+      if (wide && !classic) {
         return Row(
           children: [
-            if (collapsed) Expanded(child: main) else main,
+            Expanded(flex: 62, child: _picture()),
+            Expanded(flex: 38, child: info),
+          ],
+        );
+      }
+      final mainWidth = showRelated && !collapsed
+          ? box.maxWidth * .62
+          : box.maxWidth;
+      final main = SizedBox(
+        width: mainWidth,
+        child: Column(
+          children: [
             SizedBox(
-              width: 24,
-              child: Center(
-                child: IconButton(
-                  padding: EdgeInsets.zero,
-                  tooltip: collapsed ? '展开相关影片' : '收起相关影片',
-                  onPressed: () => setState(() => collapsed = !collapsed),
-                  icon: Icon(
-                    collapsed ? Icons.chevron_left : Icons.chevron_right,
-                    size: 18,
-                  ),
+              height: math.min(mainWidth * 9 / 16, box.maxHeight * .62),
+              child: _picture(),
+            ),
+            Expanded(child: info),
+          ],
+        ),
+      );
+      if (!showRelated) return main;
+      return Row(
+        children: [
+          if (collapsed) Expanded(child: main) else main,
+          SizedBox(
+            width: 24,
+            child: Center(
+              child: IconButton(
+                padding: EdgeInsets.zero,
+                tooltip: collapsed ? '展开相关影片' : '收起相关影片',
+                onPressed: () => setState(() => collapsed = !collapsed),
+                icon: Icon(
+                  collapsed ? Icons.chevron_left : Icons.chevron_right,
+                  size: 18,
                 ),
               ),
             ),
-            if (!collapsed)
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 10, 8, 4),
-                      child: Text(
-                        '相关影片',
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
+          ),
+          if (!collapsed)
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 10, 8, 4),
+                    child: Text(
+                      '相关影片',
+                      style: Theme.of(context).textTheme.titleLarge,
                     ),
-                    Expanded(
-                      child: VideoGrid(
-                        detail.related,
-                        onOpen: _next,
-                        columns: detail.related.first.portrait ? 3 : 2,
-                      ),
+                  ),
+                  Expanded(
+                    child: VideoGrid(
+                      detail.related,
+                      onOpen: _next,
+                      columns: detail.related.first.portrait ? 3 : 2,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-          ],
-        );
-      },
-    ),
+            ),
+        ],
+      );
+    },
   );
 }
 
@@ -593,7 +599,12 @@ class _PlayerPaneState extends State<_PlayerPane> {
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: _reveal,
-                      onDoubleTap: widget.onFullscreen,
+                      onDoubleTap: playable
+                          ? () {
+                              p.playOrPause();
+                              _reveal();
+                            }
+                          : null,
                       onLongPressStart: playable ? (_) => _boost(true) : null,
                       onLongPressEnd: playable ? (_) => _boost(false) : null,
                       onLongPressCancel: playable ? () => _boost(false) : null,
@@ -915,12 +926,13 @@ class _DetailTabs extends StatelessWidget {
       children: [
         Row(
           children: [
-            const Expanded(
-              child: TabBar(
-                tabs: [
-                  Tab(text: '简介'),
-                  Tab(text: '留言'),
-                ],
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+                child: Text(
+                  '简介',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
               ),
             ),
             if (onLayout != null)
@@ -932,87 +944,83 @@ class _DetailTabs extends StatelessWidget {
           ],
         ),
         Expanded(
-          child: TabBarView(
+          child: ListView(
+            padding: const EdgeInsets.all(10),
             children: [
-              ListView(
-                padding: const EdgeInsets.all(10),
-                children: [
-                  if (item.artist.isNotEmpty)
-                    _ArtistCard(detail: detail, api: api, onSearch: onSearch),
-                  const SizedBox(height: 8),
-                  SelectableText(
-                    detail.subtitle.isEmpty ? item.title : detail.subtitle,
-                    style: Theme.of(context).textTheme.headlineSmall
-                        ?.copyWith(fontWeight: FontWeight.bold),
-                  ),
-                  if (detail.subtitle.isNotEmpty &&
-                      detail.subtitle != item.title)
-                    SelectableText(item.title),
-                  if (item.views.isNotEmpty || item.date.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Text(
-                        [
-                          item.views,
-                          item.date,
-                        ].where((e) => e.isNotEmpty).join('    ·    '),
-                      ),
-                    ),
-                  _VideoActions(detail: detail, api: api),
-                  const SizedBox(height: 8),
-                  if (detail.description.isNotEmpty)
-                    Card(
-                      color: colors.surfaceContainerLow,
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: SelectableText(detail.description),
-                      ),
-                    ),
-                  if (detail.tags.isNotEmpty)
-                    Wrap(
-                      spacing: 5,
-                      children: [
-                        for (final tag in detail.tags)
-                          ActionChip(
-                            label: Text(tag),
-                            onPressed: () => onSearch(tag),
-                          ),
-                      ],
-                    ),
-                  for (final group in [
-                    ('系列影片', detail.episodes),
-                    if (showRelated) ('相关影片', detail.related),
-                  ])
-                    if (group.$2.isNotEmpty) ...[
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        child: Text(
-                          group.$1,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                      ),
-                      for (final video in group.$2)
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: SizedBox(
-                            width: 86,
-                            height: 52,
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: Cover(video.cover),
-                            ),
-                          ),
-                          title: Text(
-                            video.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          onTap: () => onVideo(video),
-                        ),
-                    ],
-                ],
+              if (item.artist.isNotEmpty)
+                _ArtistCard(detail: detail, api: api, onSearch: onSearch),
+              const SizedBox(height: 8),
+              SelectableText(
+                detail.subtitle.isEmpty ? item.title : detail.subtitle,
+                style: Theme.of(context).textTheme.headlineSmall
+                    ?.copyWith(fontWeight: FontWeight.bold),
               ),
-              _Comments(api, item.id),
+              if (detail.subtitle.isNotEmpty && detail.subtitle != item.title)
+                SelectableText(item.title),
+              if (item.views.isNotEmpty || item.date.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Text(
+                    [
+                      item.views,
+                      item.date,
+                    ].where((e) => e.isNotEmpty).join('    ·    '),
+                  ),
+                ),
+              _VideoActions(detail: detail, api: api),
+              const SizedBox(height: 8),
+              if (detail.description.isNotEmpty)
+                Card(
+                  color: colors.surfaceContainerLow,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: SelectableText(detail.description),
+                  ),
+                ),
+              if (detail.tags.isNotEmpty)
+                Wrap(
+                  spacing: 5,
+                  children: [
+                    for (final tag in detail.tags)
+                      ActionChip(
+                        label: Text(tag),
+                        onPressed: () => onSearch(tag),
+                      ),
+                  ],
+                ),
+              for (final group in [
+                ('系列影片', detail.episodes),
+                if (showRelated) ('相关影片', detail.related),
+              ])
+                if (group.$2.isNotEmpty) ...[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Text(
+                      group.$1,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  for (final video in group.$2)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      selected: video.id == item.id,
+                      subtitle: video.id == item.id ? const Text('现正播放') : null,
+                      leading: SizedBox(
+                        width: 86,
+                        height: 52,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Cover(video.cover),
+                        ),
+                      ),
+                      title: Text(
+                        video.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onTap: video.id == item.id ? null : () => onVideo(video),
+                    ),
+                ],
             ],
           ),
         ),
@@ -1276,68 +1284,5 @@ class _ListDialogState extends State<_ListDialog> {
         child: const Text('完成'),
       ),
     ],
-  );
-}
-
-class _Comments extends StatefulWidget {
-  const _Comments(this.api, this.id);
-  final Catalog api;
-  final String id;
-  @override
-  State<_Comments> createState() => _CommentsState();
-}
-
-class _CommentsState extends State<_Comments> {
-  late var comments = widget.api.comments(widget.id);
-  @override
-  Widget build(BuildContext context) => LoadView(
-    future: comments,
-    retry: () => setState(() => comments = widget.api.comments(widget.id)),
-    buildData: (items) {
-      if (items.isEmpty) return const MessageView('暂无留言');
-      return ListView.builder(
-        padding: const EdgeInsets.all(6),
-        itemCount: items.length,
-        itemBuilder: (_, i) {
-          final c = items[i];
-          return Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      CircleAvatar(
-                        child: ClipOval(
-                          child: SizedBox.expand(
-                            child: Cover(c.avatar, avatar: true),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(c.author),
-                            Text(
-                              c.date,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  SelectableText(c.text),
-                ],
-              ),
-            ),
-          );
-        },
-      );
-    },
   );
 }

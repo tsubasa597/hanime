@@ -493,66 +493,6 @@ class _PreviewsPageState extends State<PreviewsPage> {
   );
 }
 
-class CheckInPage extends StatefulWidget {
-  const CheckInPage(this.library, {super.key});
-  final LibraryState library;
-  @override
-  State<CheckInPage> createState() => _CheckInPageState();
-}
-
-class _CheckInPageState extends State<CheckInPage> {
-  DateTime date = DateTime.now();
-  @override
-  Widget build(BuildContext context) {
-    final day = date.toIso8601String().split('T').first;
-    final records = widget.library.checkIns(day);
-    Future<void> save(List<String> updated) async {
-      await widget.library.setCheckIns(day, updated);
-      if (mounted) setState(() {});
-    }
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('冲了么')),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              CalendarDatePicker(
-                initialDate: date,
-                firstDate: DateTime(2000),
-                lastDate: DateTime.now(),
-                onDateChanged: (d) => setState(() => date = d),
-              ),
-              Text(day, style: Theme.of(context).textTheme.titleLarge),
-              Wrap(
-                spacing: 6,
-                children: [
-                  for (final type in ['自慰', '梦遗', '做爱', '口交', '其它'])
-                    ActionChip(
-                      label: Text(type),
-                      onPressed: () => save([...records, type]),
-                    ),
-                ],
-              ),
-              for (var i = 0; i < records.length; i++)
-                ListTile(
-                  title: Text(records[i]),
-                  trailing: IconButton(
-                    tooltip: '删除记录',
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () => save([...records]..removeAt(i)),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Collects a playlist title and description; pops `(title, description)`.
 class PlaylistDialog extends StatefulWidget {
   const PlaylistDialog({

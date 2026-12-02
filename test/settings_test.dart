@@ -87,6 +87,15 @@ void main() {
     library.dispose();
   });
 
+  test('自动播放与续播默认开启，可分别关闭', () async {
+    final library = await open();
+    expect((library.autoPlay, library.resumePlayback), (true, true));
+    await library.setAutoPlay(false);
+    await library.setResumePlayback(false);
+    expect((library.autoPlay, library.resumePlayback), (false, false));
+    library.dispose();
+  });
+
   test('网格列数和卡片数保存后读取，滑动灵敏度沿用原版曲线', () async {
     final library = await open();
     expect(library.searchColumns, [2, 3, 4, 5]);

@@ -252,11 +252,6 @@ class _Sidebar extends StatelessWidget {
               Icons.settings_outlined,
               () => open(SettingsPage(library)),
             ),
-            dest(
-              '冲了么',
-              Icons.thumb_up_alt_outlined,
-              () => open(CheckInPage(library)),
-            ),
             const Divider(),
             label('我的清单'),
             for (final (title, icon, kind) in [
