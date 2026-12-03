@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
@@ -24,11 +25,24 @@ class MpvLog extends ChangeNotifier {
     }
     // Also to logcat, for adb.
     debugPrint('mpv $line');
-    notifyListeners();
+    _notify();
   }
 
   void clear() {
     _lines.clear();
-    notifyListeners();
+    _notify();
+  }
+
+  bool _pending = false;
+
+  /// Notifies after the current work, since lines may be added while
+  /// widgets build; several lines in a row notify once.
+  void _notify() {
+    if (_pending) return;
+    _pending = true;
+    scheduleMicrotask(() {
+      _pending = false;
+      notifyListeners();
+    });
   }
 }

@@ -34,7 +34,7 @@ Android 和 iOS 的应用标识均为 `io.github.tsubasa597.hanime`，版本号�
 | 发布版 | 推送 `v*` 标签 | Android、Windows | 自动创建的 GitHub Release |
 
 - 测试版是 `hanime-macos-test-<提交>.dmg`，未经公证。用浏览器下载后 macOS 会提示无法验证，到「系统设置 → 隐私与安全性」底部点「仍要打开」，或运行 `xattr -dr com.apple.quarantine /Applications/Han1meViewer.app`。用 `gh run download <运行 id> -R tsubasa597/hanime -n hanime-macos-test` 下载的可以直接打开。
-- 发布版：运行 `git tag v0.2.0 && git push --tags`，版本号取 0.2.0，产物为按 ABI 拆分的 `hanime-v0.2.0-android-<abi>.apk` 和 `hanime-v0.2.0-windows-x64.zip`。
+- 发布版：运行 `git tag v0.2.0 && git push --tags`，版本号取 0.2.0，产物为仅含 arm64-v8a 的 `hanime-v0.2.0-android-arm64-v8a.apk` 和 `hanime-v0.2.0-windows-x64.zip`。
 - 手动运行时选择 `release-dry-run`，会走完发布版的构建流程，但不发布。
 
 仓库公开时，测试版在 GitHub 的 macOS 机器上构建。改为私有后，默认改用带 `self-hosted, macOS` 标签的自建 runner。不要给公开仓库挂自建 runner。

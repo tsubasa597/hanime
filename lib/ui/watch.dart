@@ -208,16 +208,6 @@ class _WatchBodyState extends State<_WatchBody> {
         ),
         play: play,
       );
-      // Phones choose shaders by the source height.
-      final native = engine.platform;
-      if (anime4k != Anime4kMode.off && _mobile && native is NativePlayer) {
-        try {
-          await anime4k.applyTo(native, sourceHeight: _sourceHeight);
-        } catch (e) {
-          // The shaders loaded for the previous source stay in place.
-          MpvLog.instance.add('error', 'app', 'Anime4K: $e');
-        }
-      }
     } catch (_) {
       if (mounted) setState(() => playbackError = '无法打开此视频源。');
     } finally {
@@ -241,21 +231,13 @@ class _WatchBodyState extends State<_WatchBody> {
     await engine.setRate(widget.library.playerSpeed);
   }
 
-  /// Height of the playing source from its label, such as 1080 for 1080p.
-  int get _sourceHeight => quality < detail.sources.length
-      ? int.tryParse(
-              RegExp(r'^\d+').stringMatch(detail.sources[quality].label) ?? '',
-            ) ??
-            0
-      : 0;
-
   Future<void> _setAnime4k(Anime4kMode mode) async {
     final native = player?.platform;
     if (changingAnime4k || mode == anime4k || native is! NativePlayer) return;
     setState(() => changingAnime4k = true);
     try {
       MpvLog.instance.add('info', 'app', 'Anime4K → ${mode.label}');
-      await mode.applyTo(native, sourceHeight: _sourceHeight);
+      await mode.applyTo(native);
       if (mounted) setState(() => anime4k = mode);
     } catch (e) {
       MpvLog.instance.add('error', 'app', 'Anime4K: $e');
@@ -573,9 +555,15 @@ class _PlayerPaneState extends State<_PlayerPane> {
   DateTime now = DateTime.now();
   Player? get engine => widget.controller?.player;
   bool get playable => engine != null && widget.sources.isNotEmpty;
+  /// Records why the controls change, to diagnose them hiding too early
+  /// (Settings › 诊断 › 播放日志).
+  void _trace(String text) => MpvLog.instance.add('info', 'controls', text);
+  bool? _lastShow;
+
   @override
   void initState() {
     super.initState();
+    _trace('创建（全屏 ${widget.fullscreen}）');
     if (engine != null) _reveal();
     // The clock only shows in fullscreen, which builds a new pane.
     if (widget.fullscreen) {
@@ -594,6 +582,7 @@ class _PlayerPaneState extends State<_PlayerPane> {
           engine?.state.playing == true &&
           drag == null &&
           panel == null) {
+        _trace('3 秒无操作，隐藏');
         setState(() => visible = false);
       }
     });
@@ -602,9 +591,11 @@ class _PlayerPaneState extends State<_PlayerPane> {
   void _tap() {
     if (locked) return _flashUnlock();
     if (visible && engine?.state.playing == true) {
+      _trace('点击画面，隐藏');
       timer?.cancel();
       setState(() => visible = false);
     } else {
+      _trace('点击画面，显示');
       _reveal();
     }
   }
@@ -666,6 +657,7 @@ class _PlayerPaneState extends State<_PlayerPane> {
       boostFrom = p.state.rate;
       p.setRate(boostFrom! * widget.longPressRate);
       HapticFeedback.mediumImpact();
+      _trace('长按倍速，隐藏');
       timer?.cancel();
       setState(() => visible = false);
     } else if (!on && boostFrom != null) {
@@ -745,6 +737,7 @@ class _PlayerPaneState extends State<_PlayerPane> {
 
   @override
   void dispose() {
+    _trace('销毁');
     timer?.cancel();
     unlockTimer?.cancel();
     clockTimer?.cancel();
@@ -821,6 +814,14 @@ class _PlayerPaneState extends State<_PlayerPane> {
                     panel == null &&
                     boostFrom == null &&
                     (visible || playing.data != true || widget.error != null);
+                if (show != _lastShow) {
+                  _lastShow = show;
+                  _trace(
+                    '${show ? '显示' : '隐藏'}：visible $visible，'
+                    '播放 ${playing.data}，面板 $panel，'
+                    '倍速 ${boostFrom != null}，锁定 $locked',
+                  );
+                }
                 return Stack(
                   fit: StackFit.expand,
                   children: [

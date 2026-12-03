@@ -95,26 +95,6 @@ void main() {
     }
   });
 
-  test('手机只跑轻量的修复和一次放大，1080p 及以上跳过修复', () {
-    List<String> names(Iterable<String> assets) =>
-        assets.map((a) => a.split('Anime4K_').last.split('.').first).toList();
-    expect(names(Anime4kMode.performance.mobileAssets(720)), [
-      'Clamp_Highlights',
-      'Restore_CNN_S',
-      'Upscale_CNN_x2_S',
-    ]);
-    expect(names(Anime4kMode.quality.mobileAssets(0)), [
-      'Clamp_Highlights',
-      'Restore_CNN_M',
-      'Upscale_CNN_x2_M',
-    ]);
-    expect(names(Anime4kMode.quality.mobileAssets(1080)), [
-      'Clamp_Highlights',
-      'Upscale_CNN_x2_M',
-    ]);
-    expect(Anime4kMode.off.mobileAssets(480), isEmpty);
-  });
-
   test('mpv 整组替换着色器，支持路径分隔符，关闭时清空，缺文件时不发送', () async {
     final player = RecordingMpv();
     final separator = Platform.isWindows ? ';' : ':';
@@ -122,12 +102,7 @@ void main() {
     String resolve(String uri) => root + uri.substring('asset:///'.length);
     bool present(String _) => true;
     for (final mode in [Anime4kMode.performance, Anime4kMode.quality]) {
-      await mode.applyTo(
-        player,
-        mobile: false,
-        resolveAsset: resolve,
-        exists: present,
-      );
+      await mode.applyTo(player, resolveAsset: resolve, exists: present);
       final expectedRoot = '目录\\$separator 示例/';
       expect(player.commands.last, [
         'change-list',
@@ -135,17 +110,6 @@ void main() {
         'set',
         mode.assets.map((a) => expectedRoot + a).join(separator),
       ]);
-      await mode.applyTo(
-        player,
-        mobile: true,
-        sourceHeight: 720,
-        resolveAsset: resolve,
-        exists: present,
-      );
-      expect(
-        player.commands.last.last,
-        mode.mobileAssets(720).map((a) => expectedRoot + a).join(separator),
-      );
     }
     await Anime4kMode.off.applyTo(player, resolveAsset: resolve);
     expect(player.commands.last, ['change-list', 'glsl-shaders', 'clr', '']);
@@ -153,7 +117,6 @@ void main() {
     await expectLater(
       Anime4kMode.quality.applyTo(
         player,
-        mobile: false,
         resolveAsset: resolve,
         exists: (p) => !p.endsWith('Restore_CNN_VL.glsl'),
       ),
