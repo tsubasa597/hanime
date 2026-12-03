@@ -54,20 +54,12 @@ class _WatchPageState extends State<WatchPage> {
             onReload: _reload,
           );
         }
-        return SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const BackButton(),
-              Expanded(
-                child:
-                    snap.connectionState == ConnectionState.done &&
-                        snap.hasError
-                    ? MessageView(errorMessage(snap.error!), onRetry: _reload)
-                    : const Center(child: CircularProgressIndicator()),
-              ),
-            ],
-          ),
+        final failed =
+            snap.connectionState == ConnectionState.done && snap.hasError;
+        return _WatchSkeleton(
+          library: widget.library,
+          error: failed ? errorMessage(snap.error!) : null,
+          onRetry: _reload,
         );
       },
     ),
@@ -97,6 +89,10 @@ class _WatchBodyState extends State<_WatchBody> {
   bool changingAnime4k = false;
   Duration saved = Duration.zero;
   bool configured = false;
+
+  /// Whether the video has been opened. With autoplay off the original
+  /// opens nothing, keeping the cover up, until 播放 is pressed.
+  bool loaded = false;
 
   /// Offers 从头播放 for five seconds after resuming past the first five,
   /// as the original does.
@@ -156,18 +152,31 @@ class _WatchBodyState extends State<_WatchBody> {
                     ?.position ??
                 Duration.zero;
       showRestart = saved > const Duration(seconds: 5);
-      _open(
-        widget.library.qualityIndex(detail.sources),
-        start: saved,
-        autoplay: widget.library.autoPlay,
-      ).then((_) {
-        if (!showRestart || !mounted) return;
-        restartTimer = Timer(const Duration(seconds: 5), () {
-          if (mounted) setState(() => showRestart = false);
-        });
-      });
+      quality = widget.library.qualityIndex(detail.sources);
+      if (widget.library.autoPlay) _start();
     } catch (_) {
       playbackError = '无法初始化播放器，请检查本机的 media_kit 播放库。';
+    }
+  }
+
+  /// Opens the video and plays it, from where it was left when resuming.
+  Future<void> _start() async {
+    if (loaded) return;
+    setState(() => loaded = true);
+    await _open(quality, start: saved, autoplay: true);
+    if (!showRestart || !mounted) return;
+    restartTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) setState(() => showRestart = false);
+    });
+  }
+
+  /// Picks a quality; before the video is opened it only sets the one
+  /// 播放 opens.
+  void _pickQuality(int index) {
+    if (loaded) {
+      _open(index);
+    } else {
+      setState(() => quality = index);
     }
   }
 
@@ -374,7 +383,8 @@ class _WatchBodyState extends State<_WatchBody> {
     controller: controller,
     sources: detail.sources,
     index: quality,
-    onQuality: opening ? null : _open,
+    onQuality: opening ? null : _pickQuality,
+    onStart: loaded ? null : _start,
     anime4k: anime4k,
     onAnime4k: changingAnime4k || opening ? null : _setAnime4k,
     onSizeError: _anime4kSizeError,
@@ -387,7 +397,7 @@ class _WatchBodyState extends State<_WatchBody> {
     slideDivisor: widget.library.slideDivisor,
     bottomProgress: widget.library.bottomProgress,
     loading: opening,
-    onRestart: showRestart ? _restart : null,
+    onRestart: showRestart && loaded ? _restart : null,
   );
 
   @override
@@ -396,7 +406,7 @@ class _WatchBodyState extends State<_WatchBody> {
 
   Widget _layout() => LayoutBuilder(
     builder: (_, box) {
-      final wide = box.maxWidth >= 840 && box.maxWidth > box.maxHeight;
+      final wide = _isWide(box);
       final showRelated = wide && classic && detail.related.isNotEmpty;
       final info = _DetailTabs(
         detail: detail,
@@ -433,12 +443,7 @@ class _WatchBodyState extends State<_WatchBody> {
         child: Column(
           children: [
             SizedBox(
-              // The original's fixed player heights: 250 on phones; 400 on
-              // tablets, 500 with the related list folded away.
-              height: math.min(
-                wide ? (collapsed ? 500.0 : 400.0) : 250.0,
-                box.maxHeight * .62,
-              ),
+              height: _playerHeight(box, wide: wide, collapsed: collapsed),
               child: _picture(),
             ),
             Expanded(child: info),
@@ -501,6 +506,7 @@ class _PlayerPane extends StatefulWidget {
     required this.sources,
     required this.index,
     this.onQuality,
+    this.onStart,
     required this.anime4k,
     this.onAnime4k,
     required this.onSizeError,
@@ -522,6 +528,9 @@ class _PlayerPane extends StatefulWidget {
   final List<Source> sources;
   final int index;
   final ValueChanged<int>? onQuality;
+
+  /// Opens the video when 播放 is pressed; null once it is open.
+  final VoidCallback? onStart;
   final Anime4kMode anime4k;
   final ValueChanged<Anime4kMode>? onAnime4k;
   final VoidCallback onSizeError;
@@ -579,6 +588,15 @@ class _PlayerPaneState extends State<_PlayerPane> {
         setState(() => visible = false);
       }
     });
+  }
+
+  void _playOrPause() {
+    final start = widget.onStart;
+    if (start != null) {
+      start();
+    } else {
+      engine?.playOrPause();
+    }
   }
 
   void _tap() {
@@ -782,7 +800,7 @@ class _PlayerPaneState extends State<_PlayerPane> {
       bindings: {
         if (!locked) ...{
           const SingleActivator(LogicalKeyboardKey.space): () {
-            p?.playOrPause();
+            _playOrPause();
             _reveal();
           },
           const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _seek(-5),
@@ -839,7 +857,7 @@ class _PlayerPaneState extends State<_PlayerPane> {
                       onTap: _tap,
                       onDoubleTap: playable && !locked
                           ? () {
-                              p!.playOrPause();
+                              _playOrPause();
                               _reveal();
                             }
                           : null,
@@ -983,7 +1001,7 @@ class _PlayerPaneState extends State<_PlayerPane> {
                                     : Icons.play_arrow,
                               ),
                               onPressed: () {
-                                p?.playOrPause();
+                                _playOrPause();
                                 _reveal();
                               },
                             );
@@ -1146,7 +1164,7 @@ class _PlayerPaneState extends State<_PlayerPane> {
                                         color: Colors.white,
                                         visualDensity: VisualDensity.compact,
                                         onPressed: () {
-                                          p.playOrPause();
+                                          _playOrPause();
                                           _reveal();
                                         },
                                         icon: Icon(
@@ -1254,6 +1272,132 @@ class _PlayerPaneState extends State<_PlayerPane> {
   }
 }
 
+/// The original's fixed player heights: 250 on phones; 400 on tablets,
+/// 500 with the related list folded away.
+double _playerHeight(
+  BoxConstraints box, {
+  required bool wide,
+  bool collapsed = false,
+}) => math.min(wide ? (collapsed ? 500.0 : 400.0) : 250.0, box.maxHeight * .62);
+
+/// Phones get the stacked layout; wide landscape windows the tablet ones.
+bool _isWide(BoxConstraints box) =>
+    box.maxWidth >= 840 && box.maxWidth > box.maxHeight;
+
+/// The 简介 tab header above the details.
+class _IntroHeader extends StatelessWidget {
+  const _IntroHeader({this.onLayout});
+  final VoidCallback? onLayout;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+          child: Text('简介', style: Theme.of(context).textTheme.titleMedium),
+        ),
+      ),
+      if (onLayout != null)
+        IconButton(
+          tooltip: '切换平板布局',
+          icon: const Icon(Icons.view_quilt_outlined, size: 18),
+          onPressed: onLayout,
+        ),
+    ],
+  );
+}
+
+/// The page while its details load or after they fail, keeping the
+/// original's frame: the player with its back and home buttons and a
+/// spinner, and the 简介 tab with a loading message or the error.
+class _WatchSkeleton extends StatelessWidget {
+  const _WatchSkeleton({
+    required this.library,
+    required this.error,
+    required this.onRetry,
+  });
+  final LibraryState library;
+  final String? error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: LayoutBuilder(
+      builder: (context, box) {
+        final wide = _isWide(box);
+        final player = ColoredBox(
+          color: Colors.black,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (error == null)
+                const Center(
+                  child: SizedBox.square(
+                    dimension: 48,
+                    child: CircularProgressIndicator(),
+                  ),
+                ),
+              Align(
+                alignment: Alignment.topLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    BackButton(
+                      color: Colors.white,
+                      onPressed: () => Navigator.maybePop(context),
+                    ),
+                    IconButton(
+                      tooltip: '返回首页',
+                      color: Colors.white,
+                      icon: const Icon(Icons.home_outlined),
+                      onPressed: () =>
+                          Navigator.popUntil(context, (route) => route.isFirst),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+        final info = Column(
+          children: [
+            const _IntroHeader(),
+            Expanded(
+              child: error != null
+                  ? MessageView(error!, onRetry: onRetry)
+                  : const Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CircularProgressIndicator(),
+                          SizedBox(height: 12),
+                          Text('加载中...'),
+                        ],
+                      ),
+                    ),
+            ),
+          ],
+        );
+        if (wide && !library.classic) {
+          return Row(
+            children: [
+              Expanded(flex: 62, child: player),
+              Expanded(flex: 38, child: info),
+            ],
+          );
+        }
+        return Column(
+          children: [
+            SizedBox(height: _playerHeight(box, wide: wide), child: player),
+            Expanded(child: info),
+          ],
+        );
+      },
+    ),
+  );
+}
+
 class _DetailTabs extends StatelessWidget {
   const _DetailTabs({
     required this.detail,
@@ -1275,25 +1419,7 @@ class _DetailTabs extends StatelessWidget {
     final item = detail.item;
     return Column(
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
-                child: Text(
-                  '简介',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-            ),
-            if (onLayout != null)
-              IconButton(
-                tooltip: '切换平板布局',
-                icon: const Icon(Icons.view_quilt_outlined, size: 18),
-                onPressed: onLayout,
-              ),
-          ],
-        ),
+        _IntroHeader(onLayout: onLayout),
         Expanded(
           child: ListView(
             // The original's intro list padding.
