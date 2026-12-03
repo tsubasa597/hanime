@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/catalog.dart';
@@ -186,9 +187,13 @@ class VideoTile extends StatelessWidget {
     super.key,
     required this.onTap,
     this.onLongPress,
+    this.playing = false,
   });
   final VideoItem item;
   final VoidCallback onTap;
+
+  /// Marks the video on screen; the card then ignores taps.
+  final bool playing;
 
   /// Also fires on right click, so desktop users reach the same action.
   final VoidCallback? onLongPress;
@@ -217,9 +222,9 @@ class VideoTile extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       borderRadius: BorderRadius.circular(20),
       child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        onSecondaryTap: onLongPress,
+        onTap: playing ? null : onTap,
+        onLongPress: playing ? null : onLongPress,
+        onSecondaryTap: playing ? null : onLongPress,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -267,6 +272,41 @@ class VideoTile extends StatelessWidget {
                             if (item.duration.isNotEmpty)
                               stat(Icons.schedule, item.duration),
                           ],
+                        ),
+                      ),
+                    ),
+                  if (playing)
+                    ColoredBox(
+                      color: Colors.black.withValues(alpha: .55),
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.primary.withValues(alpha: .85),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.play_circle_outline,
+                                size: 16,
+                                color: colors.onPrimary,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '现正播放',
+                                style: TextStyle(
+                                  color: colors.onPrimary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -526,6 +566,108 @@ class _PagedVideosState extends State<PagedVideos> {
                   child: Text(error == null ? '加载更多' : '加载失败，重试'),
                 ),
         ),
+      ),
+    );
+  }
+}
+
+/// A horizontal row of [VideoTile]s with hover arrows for mouse users.
+class VideoShelf extends StatefulWidget {
+  const VideoShelf(
+    this.videos, {
+    super.key,
+    required this.cardWidth,
+    required this.onOpen,
+    this.playingId,
+  });
+  final List<VideoItem> videos;
+  final double cardWidth;
+  final ValueChanged<VideoItem> onOpen;
+
+  /// The video on screen: marked as playing and centred when first shown.
+  final String? playingId;
+  @override
+  State<VideoShelf> createState() => _VideoShelfState();
+}
+
+class _VideoShelfState extends State<VideoShelf> {
+  late final controller = ScrollController(
+    initialScrollOffset: _initialOffset(),
+  );
+
+  double _initialOffset() {
+    final index = widget.videos.indexWhere((v) => v.id == widget.playingId);
+    if (index <= 0) return 0;
+    // Keeps one card before it in view; scrolling clamps past the end.
+    return (index - 1) * (widget.cardWidth + 8);
+  }
+
+  bool hovering = false;
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    void slide(int direction) => controller.animateTo(
+      (controller.offset + direction * (widget.cardWidth + 8) * 2)
+          .clamp(0, controller.position.maxScrollExtent)
+          .toDouble(),
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
+    return MouseRegion(
+      onEnter: (_) => setState(() => hovering = true),
+      onExit: (_) => setState(() => hovering = false),
+      child: Stack(
+        children: [
+          ScrollConfiguration(
+            behavior: ScrollConfiguration.of(context).copyWith(
+              scrollbars: false,
+              dragDevices: {
+                PointerDeviceKind.mouse,
+                PointerDeviceKind.touch,
+                PointerDeviceKind.trackpad,
+              },
+            ),
+            child: ListView.separated(
+              controller: controller,
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              itemCount: widget.videos.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (_, i) {
+                final video = widget.videos[i];
+                return SizedBox(
+                  width: widget.cardWidth,
+                  child: VideoTile(
+                    video,
+                    playing: video.id == widget.playingId,
+                    onTap: () => widget.onOpen(video),
+                  ),
+                );
+              },
+            ),
+          ),
+          if (hovering &&
+              controller.hasClients &&
+              controller.position.maxScrollExtent > 0)
+            for (final direction in [-1, 1])
+              Align(
+                alignment: direction < 0
+                    ? Alignment.centerLeft
+                    : Alignment.centerRight,
+                child: IconButton.filledTonal(
+                  tooltip: direction < 0 ? '向左滚动' : '向右滚动',
+                  onPressed: () => slide(direction),
+                  icon: Icon(
+                    direction < 0 ? Icons.chevron_left : Icons.chevron_right,
+                  ),
+                ),
+              ),
+        ],
       ),
     );
   }

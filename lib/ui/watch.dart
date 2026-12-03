@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -11,6 +12,7 @@ import '../data/session.dart';
 import '../player/anime4k.dart';
 import 'anime4k.dart';
 import 'library_pages.dart';
+import 'player_overlay.dart';
 import 'search.dart';
 import 'widgets.dart';
 
@@ -40,18 +42,19 @@ class _WatchPageState extends State<WatchPage> {
       setState(() => detail = widget.library.api.video(widget.id));
   @override
   Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: FutureBuilder(
-        future: detail,
-        builder: (_, snap) {
-          if (snap.connectionState == ConnectionState.done && snap.hasData) {
-            return _WatchBody(
-              widget.library,
-              snap.requireData,
-              onReload: _reload,
-            );
-          }
-          return Column(
+    // The body applies the safe area itself so fullscreen can ignore it.
+    body: FutureBuilder(
+      future: detail,
+      builder: (_, snap) {
+        if (snap.connectionState == ConnectionState.done && snap.hasData) {
+          return _WatchBody(
+            widget.library,
+            snap.requireData,
+            onReload: _reload,
+          );
+        }
+        return SafeArea(
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const BackButton(),
@@ -63,9 +66,9 @@ class _WatchPageState extends State<WatchPage> {
                     : const Center(child: CircularProgressIndicator()),
               ),
             ],
-          );
-        },
-      ),
+          ),
+        );
+      },
     ),
   );
 }
@@ -93,6 +96,11 @@ class _WatchBodyState extends State<_WatchBody> {
   bool changingAnime4k = false;
   Duration saved = Duration.zero;
   bool configured = false;
+
+  /// Offers 从头播放 for five seconds after resuming past the first five,
+  /// as the original does.
+  bool showRestart = false;
+  Timer? restartTimer;
   VideoDetail get detail => widget.detail;
   @override
   void initState() {
@@ -137,11 +145,17 @@ class _WatchBodyState extends State<_WatchBody> {
                     .firstOrNull
                     ?.position ??
                 Duration.zero;
+      showRestart = saved > const Duration(seconds: 5);
       _open(
         widget.library.qualityIndex(detail.sources),
         start: saved,
         autoplay: widget.library.autoPlay,
-      );
+      ).then((_) {
+        if (!showRestart || !mounted) return;
+        restartTimer = Timer(const Duration(seconds: 5), () {
+          if (mounted) setState(() => showRestart = false);
+        });
+      });
     } catch (_) {
       playbackError = '无法初始化播放器，请检查本机的 media_kit 播放库。';
     }
@@ -227,13 +241,80 @@ class _WatchBodyState extends State<_WatchBody> {
     );
   }
 
-  void _toggleFull() {
+  static final _mobile = Platform.isAndroid || Platform.isIOS;
+
+  /// [lock] turns the screen to fit the video; rotation-driven fullscreen
+  /// skips it so that turning the phone back can leave again.
+  void _toggleFull({bool lock = true}) {
     setState(() => fullscreen = !fullscreen);
     if (fullscreen) {
-      defaultEnterNativeFullscreen();
+      _enterNativeFullscreen(lock: lock);
     } else {
-      defaultExitNativeFullscreen();
+      _exitNativeFullscreen();
     }
+  }
+
+  bool get _portraitVideo {
+    final state = player?.state;
+    final width = state?.width ?? 0, height = state?.height ?? 0;
+    return width > 0 && height > width;
+  }
+
+  /// Hides the system bars and turns the screen to fit the video on phones,
+  /// as the original does; on desktop the window itself goes fullscreen.
+  Future<void> _enterNativeFullscreen({bool lock = true}) async {
+    if (!_mobile) return defaultEnterNativeFullscreen();
+    try {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      if (!lock) return;
+      await SystemChrome.setPreferredOrientations(
+        _portraitVideo
+            ? [DeviceOrientation.portraitUp]
+            : [
+                DeviceOrientation.landscapeLeft,
+                DeviceOrientation.landscapeRight,
+              ],
+      );
+    } catch (_) {
+      // Fullscreen still fills the app when the system refuses.
+    }
+  }
+
+  Future<void> _exitNativeFullscreen() async {
+    if (!_mobile) return defaultExitNativeFullscreen();
+    try {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      await SystemChrome.setPreferredOrientations([]);
+    } catch (_) {
+      // Nothing to restore.
+    }
+  }
+
+  Orientation? _orientation;
+
+  /// Turning a phone sideways enters fullscreen and turning it back leaves,
+  /// unless the video itself is portrait.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final orientation = MediaQuery.orientationOf(context);
+    final previous = _orientation;
+    _orientation = orientation;
+    if (!_mobile || previous == null || previous == orientation) return;
+    if (MediaQuery.sizeOf(context).shortestSide >= 600) return;
+    if (player == null || _portraitVideo) return;
+    final landscape = orientation == Orientation.landscape;
+    if (landscape != fullscreen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && landscape != fullscreen) _toggleFull(lock: false);
+      });
+    }
+  }
+
+  void _restart() {
+    restartTimer?.cancel();
+    setState(() => showRestart = false);
+    player?.seek(Duration.zero);
   }
 
   void _back() {
@@ -252,6 +333,7 @@ class _WatchBodyState extends State<_WatchBody> {
 
   @override
   void dispose() {
+    restartTimer?.cancel();
     for (final sub in subscriptions) {
       sub.cancel();
     }
@@ -264,7 +346,7 @@ class _WatchBodyState extends State<_WatchBody> {
       );
     }
     player?.dispose();
-    if (fullscreen) defaultExitNativeFullscreen();
+    if (fullscreen) _exitNativeFullscreen();
     super.dispose();
   }
 
@@ -286,13 +368,17 @@ class _WatchBodyState extends State<_WatchBody> {
     longPressRate: widget.library.longPressRate,
     slideDivisor: widget.library.slideDivisor,
     bottomProgress: widget.library.bottomProgress,
+    loading: opening,
+    onRestart: showRestart ? _restart : null,
   );
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  Widget build(BuildContext context) =>
+      fullscreen ? _picture() : SafeArea(child: _layout());
+
+  Widget _layout() => LayoutBuilder(
     builder: (_, box) {
       final wide = box.maxWidth >= 840 && box.maxWidth > box.maxHeight;
-      if (fullscreen) return _picture();
       final showRelated = wide && classic && detail.related.isNotEmpty;
       final info = _DetailTabs(
         detail: detail,
@@ -382,6 +468,8 @@ class _WatchBodyState extends State<_WatchBody> {
   );
 }
 
+enum _Panel { speed, quality, anime4k }
+
 class _PlayerPane extends StatefulWidget {
   const _PlayerPane({
     required this.title,
@@ -401,6 +489,8 @@ class _PlayerPane extends StatefulWidget {
     this.longPressRate = 2.5,
     this.slideDivisor = 5,
     this.bottomProgress = true,
+    this.loading = false,
+    this.onRestart,
   });
   final String title, poster;
   final double longPressRate, slideDivisor;
@@ -415,35 +505,101 @@ class _PlayerPane extends StatefulWidget {
   final String? error;
   final bool fullscreen;
   final VoidCallback onFullscreen, onBack, onRetry;
+
+  /// A source is being opened; a spinner replaces the play button.
+  final bool loading;
+
+  /// Shows the 从头播放 button while resumed playback has just started.
+  final VoidCallback? onRestart;
   @override
   State<_PlayerPane> createState() => _PlayerPaneState();
 }
 
 class _PlayerPaneState extends State<_PlayerPane> {
   bool visible = true;
-  Timer? timer;
+  Timer? timer, unlockTimer, clockTimer;
   double? drag;
 
-  /// Text shown in the middle of the picture during a gesture.
-  String? hint;
+  /// Side panel being shown; [shownPanel] keeps its content while it slides out.
+  _Panel? panel, shownPanel;
+
+  /// Locked players ignore every gesture; a tap only shows the unlock button.
+  bool locked = false, showUnlock = false;
+  GestureState? gesture;
   double? boostFrom, swipeFrom, volumeFrom;
   double swipeDistance = 0;
   Duration? swipeTarget;
+  DateTime now = DateTime.now();
   Player? get engine => widget.controller?.player;
+  bool get playable => engine != null && widget.sources.isNotEmpty;
   @override
   void initState() {
     super.initState();
     if (engine != null) _reveal();
+    // The clock only shows in fullscreen, which builds a new pane.
+    if (widget.fullscreen) {
+      clockTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+        if (mounted) setState(() => now = DateTime.now());
+      });
+    }
   }
 
   void _reveal() {
     timer?.cancel();
+    if (locked) return;
     if (!visible) setState(() => visible = true);
     timer = Timer(const Duration(seconds: 3), () {
-      if (mounted && engine?.state.playing == true && drag == null) {
+      if (mounted &&
+          engine?.state.playing == true &&
+          drag == null &&
+          panel == null) {
         setState(() => visible = false);
       }
     });
+  }
+
+  void _tap() {
+    if (locked) return _flashUnlock();
+    if (visible && engine?.state.playing == true) {
+      timer?.cancel();
+      setState(() => visible = false);
+    } else {
+      _reveal();
+    }
+  }
+
+  void _flashUnlock() {
+    unlockTimer?.cancel();
+    setState(() => showUnlock = true);
+    unlockTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => showUnlock = false);
+    });
+  }
+
+  void _toggleLock() {
+    setState(() {
+      locked = !locked;
+      panel = null;
+      visible = !locked;
+    });
+    if (locked) {
+      timer?.cancel();
+      _flashUnlock();
+    } else {
+      unlockTimer?.cancel();
+      showUnlock = false;
+      _reveal();
+    }
+  }
+
+  void _openPanel(_Panel value) {
+    timer?.cancel();
+    setState(() => panel = shownPanel = value);
+  }
+
+  void _closePanel() {
+    setState(() => panel = null);
+    _reveal();
   }
 
   String _time(Duration d) =>
@@ -465,17 +621,15 @@ class _PlayerPaneState extends State<_PlayerPane> {
   void _boost(bool on) {
     final p = engine;
     if (p == null || widget.sources.isEmpty) return;
-    if (on && boostFrom == null) {
+    if (on && boostFrom == null && p.state.playing) {
       boostFrom = p.state.rate;
       p.setRate(boostFrom! * widget.longPressRate);
       HapticFeedback.mediumImpact();
-      setState(() => hint = '${_rate(boostFrom! * widget.longPressRate)}× 快进中');
+      timer?.cancel();
+      setState(() => visible = false);
     } else if (!on && boostFrom != null) {
       p.setRate(boostFrom!);
-      setState(() {
-        boostFrom = null;
-        hint = null;
-      });
+      setState(() => boostFrom = null);
     }
   }
 
@@ -502,9 +656,14 @@ class _PlayerPaneState extends State<_PlayerPane> {
     final delta = ((target - from) / 1000).round();
     setState(() {
       swipeTarget = Duration(milliseconds: target);
-      hint =
-          '${_time(swipeTarget!)} / ${_time(p.state.duration)}'
-          '\n${delta >= 0 ? '+' : ''}$delta 秒';
+      gesture = (
+        icon: delta < 0 ? Icons.fast_rewind : Icons.fast_forward,
+        label: '进度',
+        percent: total <= 0 ? 0 : target / total,
+        text:
+            '${_time(swipeTarget!)} / ${_time(p.state.duration)}'
+            '\n${delta >= 0 ? '+' : ''}$delta 秒',
+      );
     });
   }
 
@@ -514,7 +673,7 @@ class _PlayerPaneState extends State<_PlayerPane> {
     setState(() {
       swipeFrom = null;
       swipeTarget = null;
-      hint = null;
+      gesture = null;
     });
     _reveal();
   }
@@ -528,40 +687,88 @@ class _PlayerPaneState extends State<_PlayerPane> {
     final next = (from - dy / height * 100).clamp(0.0, 100.0);
     volumeFrom = next;
     p.setVolume(next);
-    setState(() => hint = '音量 ${next.round()}%');
+    setState(
+      () => gesture = (
+        icon: next == 0 ? Icons.volume_off : Icons.volume_up,
+        label: '音量',
+        percent: next / 100,
+        text: '${next.round()}%',
+      ),
+    );
   }
 
   void _volumeEnd() => setState(() {
     volumeFrom = null;
-    hint = null;
+    gesture = null;
   });
 
   @override
   void dispose() {
     timer?.cancel();
+    unlockTimer?.cancel();
+    clockTimer?.cancel();
     super.dispose();
+  }
+
+  Widget _sidePanel(Player p) {
+    final kind = shownPanel;
+    if (kind == null) return const SizedBox.shrink();
+    final List<String> options;
+    final int selected;
+    final ValueChanged<int>? pick;
+    switch (kind) {
+      case _Panel.speed:
+        options = [for (final v in playerSpeeds) '$v×'];
+        selected = playerSpeeds.indexOf(p.state.rate);
+        pick = (int i) => p.setRate(playerSpeeds[i]).then((_) {
+          if (mounted) setState(() {});
+        });
+      case _Panel.quality:
+        options = [for (final s in widget.sources) s.label];
+        selected = widget.index;
+        pick = widget.onQuality;
+      case _Panel.anime4k:
+        options = [for (final m in Anime4kMode.values) m.label];
+        selected = widget.anime4k.index;
+        final choose = widget.onAnime4k;
+        pick = choose == null ? null : (int i) => choose(Anime4kMode.values[i]);
+    }
+    return PlayerSidePanel(
+      options: options,
+      selected: selected < 0 ? null : selected,
+      onSelected: (i) {
+        _closePanel();
+        pick?.call(i);
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final p = engine;
     final controller = widget.controller;
-    final playable = p != null && widget.sources.isNotEmpty;
+    final playable = this.playable;
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.space): () {
-          p?.playOrPause();
-          _reveal();
+        if (!locked) ...{
+          const SingleActivator(LogicalKeyboardKey.space): () {
+            p?.playOrPause();
+            _reveal();
+          },
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _seek(-5),
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () => _seek(5),
+          const SingleActivator(LogicalKeyboardKey.keyF): widget.onFullscreen,
         },
-        const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _seek(-5),
-        const SingleActivator(LogicalKeyboardKey.arrowRight): () => _seek(5),
-        const SingleActivator(LogicalKeyboardKey.keyF): widget.onFullscreen,
-        const SingleActivator(LogicalKeyboardKey.escape): widget.onBack,
+        const SingleActivator(LogicalKeyboardKey.escape): panel != null
+            ? _closePanel
+            : widget.onBack,
       },
       child: Focus(
         autofocus: true,
         child: MouseRegion(
-          onHover: (_) => _reveal(),
+          onHover: (_) {
+            if (!locked) _reveal();
+          },
           child: ColoredBox(
             color: Colors.black,
             child: StreamBuilder<bool>(
@@ -569,7 +776,10 @@ class _PlayerPaneState extends State<_PlayerPane> {
               initialData: p?.state.playing ?? false,
               builder: (_, playing) {
                 final show =
-                    visible || playing.data != true || widget.error != null;
+                    !locked &&
+                    panel == null &&
+                    boostFrom == null &&
+                    (visible || playing.data != true || widget.error != null);
                 return Stack(
                   fit: StackFit.expand,
                   children: [
@@ -580,11 +790,9 @@ class _PlayerPaneState extends State<_PlayerPane> {
                         enabled: widget.anime4k != Anime4kMode.off,
                         onSizeError: widget.onSizeError,
                       ),
-                    if (widget.poster.isNotEmpty &&
-                        widget.sources.isNotEmpty &&
-                        p != null)
+                    if (widget.poster.isNotEmpty && playable)
                       StreamBuilder<int?>(
-                        stream: p.stream.width,
+                        stream: p!.stream.width,
                         initialData: p.state.width,
                         builder: (_, width) => (width.data ?? 0) > 0
                             ? const SizedBox.shrink()
@@ -598,50 +806,73 @@ class _PlayerPaneState extends State<_PlayerPane> {
                       ),
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: _reveal,
-                      onDoubleTap: playable
+                      onTap: _tap,
+                      onDoubleTap: playable && !locked
                           ? () {
-                              p.playOrPause();
+                              p!.playOrPause();
                               _reveal();
                             }
                           : null,
-                      onLongPressStart: playable ? (_) => _boost(true) : null,
-                      onLongPressEnd: playable ? (_) => _boost(false) : null,
-                      onLongPressCancel: playable ? () => _boost(false) : null,
-                      onHorizontalDragStart: playable
+                      onLongPressStart: playable && !locked
+                          ? (_) => _boost(true)
+                          : null,
+                      onLongPressEnd: playable && !locked
+                          ? (_) => _boost(false)
+                          : null,
+                      onLongPressCancel: playable && !locked
+                          ? () => _boost(false)
+                          : null,
+                      onHorizontalDragStart: playable && !locked
                           ? (_) => _swipeStart()
                           : null,
-                      onHorizontalDragUpdate: playable
+                      onHorizontalDragUpdate: playable && !locked
                           ? (d) => _swipeUpdate(d.delta.dx)
                           : null,
-                      onHorizontalDragEnd: playable ? (_) => _swipeEnd() : null,
-                      onHorizontalDragCancel: playable ? _swipeEnd : null,
-                      onVerticalDragStart: playable
+                      onHorizontalDragEnd: playable && !locked
+                          ? (_) => _swipeEnd()
+                          : null,
+                      onHorizontalDragCancel: playable && !locked
+                          ? _swipeEnd
+                          : null,
+                      onVerticalDragStart: playable && !locked
                           ? (_) => _volumeStart()
                           : null,
-                      onVerticalDragUpdate: playable
+                      onVerticalDragUpdate: playable && !locked
                           ? (d) => _volumeUpdate(d.delta.dy)
                           : null,
-                      onVerticalDragEnd: playable ? (_) => _volumeEnd() : null,
-                      onVerticalDragCancel: playable ? _volumeEnd : null,
+                      onVerticalDragEnd: playable && !locked
+                          ? (_) => _volumeEnd()
+                          : null,
+                      onVerticalDragCancel: playable && !locked
+                          ? _volumeEnd
+                          : null,
                     ),
-                    if (hint != null)
+                    if (gesture != null) Center(child: GestureIndicator(gesture!)),
+                    if (boostFrom != null)
                       Align(
-                        alignment: const Alignment(0, -.45),
+                        alignment: Alignment.centerLeft,
                         child: IgnorePointer(
                           child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 8,
-                            ),
+                            margin: const EdgeInsets.only(left: 24),
+                            padding: const EdgeInsets.all(8),
                             decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: .7),
+                              color: Colors.black.withValues(alpha: .46),
                               borderRadius: BorderRadius.circular(12),
                             ),
-                            child: Text(
-                              hint!,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(color: Colors.white),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.fast_forward,
+                                  color: Colors.white,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '${_rate(boostFrom! * widget.longPressRate)}×',
+                                  style: const TextStyle(color: Colors.white),
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -651,7 +882,7 @@ class _PlayerPaneState extends State<_PlayerPane> {
                         alignment: Alignment.bottomCenter,
                         child: IgnorePointer(
                           child: StreamBuilder<Duration>(
-                            stream: p.stream.position,
+                            stream: p!.stream.position,
                             initialData: p.state.position,
                             builder: (_, position) {
                               final total = p.state.duration.inMilliseconds;
@@ -670,35 +901,90 @@ class _PlayerPaneState extends State<_PlayerPane> {
                       ),
                     if (widget.error != null || widget.sources.isEmpty)
                       Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              widget.error ?? '此视频暂无可播放源',
-                              style: const TextStyle(color: Colors.white),
+                        child: Card(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(28),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(20),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  widget.error ?? '此视频暂无可播放源',
+                                  style: Theme.of(
+                                    context,
+                                  ).textTheme.titleMedium,
+                                ),
+                                if (widget.error != null) ...[
+                                  const SizedBox(height: 12),
+                                  FilledButton.tonalIcon(
+                                    onPressed: widget.onRetry,
+                                    icon: const Icon(Icons.refresh),
+                                    label: const Text('重试'),
+                                  ),
+                                ],
+                              ],
                             ),
-                            if (widget.error != null)
-                              TextButton(
-                                onPressed: widget.onRetry,
-                                child: const Text('重试'),
-                              ),
-                          ],
+                          ),
                         ),
                       )
-                    else if (show)
+                    else if (gesture == null && !locked && panel == null)
                       Center(
-                        child: IconButton.filledTonal(
-                          iconSize: 32,
-                          tooltip: playing.data == true ? '暂停' : '播放',
-                          icon: Icon(
-                            playing.data == true
-                                ? Icons.pause
-                                : Icons.play_arrow,
-                          ),
-                          onPressed: () {
-                            p?.playOrPause();
-                            _reveal();
+                        child: StreamBuilder<bool>(
+                          stream: p?.stream.buffering,
+                          initialData: p?.state.buffering ?? false,
+                          builder: (_, buffering) {
+                            if (widget.loading || buffering.data == true) {
+                              return const IgnorePointer(
+                                child: SizedBox.square(
+                                  dimension: 48,
+                                  child: CircularProgressIndicator(),
+                                ),
+                              );
+                            }
+                            if (!show) return const SizedBox.shrink();
+                            return IconButton.filledTonal(
+                              iconSize: 42,
+                              tooltip: playing.data == true ? '暂停' : '播放',
+                              icon: Icon(
+                                playing.data == true
+                                    ? Icons.pause
+                                    : Icons.play_arrow,
+                              ),
+                              onPressed: () {
+                                p?.playOrPause();
+                                _reveal();
+                              },
+                            );
                           },
+                        ),
+                      ),
+                    if (widget.onRestart != null && panel == null && !locked)
+                      Align(
+                        alignment: const Alignment(0, .45),
+                        child: ElevatedButton(
+                          onPressed: widget.onRestart,
+                          child: const Text('从头播放'),
+                        ),
+                      ),
+                    if (playable &&
+                        (locked ? showUnlock : show && panel == null))
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 16),
+                          child: IconButton.filled(
+                            tooltip: locked ? '解锁' : '锁定',
+                            style: IconButton.styleFrom(
+                              backgroundColor: Colors.black.withValues(
+                                alpha: .45,
+                              ),
+                              foregroundColor: Colors.white,
+                            ),
+                            onPressed: _toggleLock,
+                            icon: Icon(locked ? Icons.lock : Icons.lock_open),
+                          ),
                         ),
                       ),
                     if (show)
@@ -735,41 +1021,63 @@ class _PlayerPaneState extends State<_PlayerPane> {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
-                              if (p?.platform is NativePlayer &&
-                                  widget.sources.isNotEmpty)
-                                Anime4kMenu(
-                                  mode: widget.anime4k,
-                                  onSelected: widget.onAnime4k,
+                              if (p?.platform is NativePlayer && playable)
+                                PlayerChip(
+                                  label: 'Anime4K',
+                                  tooltip: 'Anime4K',
+                                  highlighted:
+                                      widget.anime4k != Anime4kMode.off,
+                                  onPressed: widget.onAnime4k == null
+                                      ? null
+                                      : () => _openPanel(_Panel.anime4k),
+                                ),
+                              if (widget.fullscreen)
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 10),
+                                  child: Text(
+                                    '${now.hour.toString().padLeft(2, '0')}:'
+                                    '${now.minute.toString().padLeft(2, '0')}',
+                                    style: TextStyle(
+                                      color: Colors.white.withValues(
+                                        alpha: .72,
+                                      ),
+                                      fontSize: 12,
+                                    ),
+                                  ),
                                 ),
                               const SizedBox(width: 12),
                             ],
                           ),
                         ),
                       ),
-                    if (show && p != null && widget.sources.isNotEmpty)
+                    if (show && playable)
                       Align(
                         alignment: Alignment.bottomCenter,
                         child: Container(
-                          margin: const EdgeInsets.all(10),
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          margin: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 6,
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
                           decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: .72),
-                            borderRadius: BorderRadius.circular(16),
+                            color: Colors.black.withValues(alpha: .5),
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: .06),
+                            ),
                           ),
                           child: StreamBuilder<Duration>(
-                            stream: p.stream.position,
+                            stream: p!.stream.position,
                             initialData: p.state.position,
                             builder: (_, snapshot) {
                               final total = p.state.duration.inMilliseconds;
+                              final max = math.max(1, total).toDouble();
                               final pos =
                                   (drag ??
                                           (snapshot.data ?? Duration.zero)
                                               .inMilliseconds
                                               .toDouble())
-                                      .clamp(
-                                        0.0,
-                                        math.max(1, total).toDouble(),
-                                      );
+                                      .clamp(0.0, max);
                               return Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -778,7 +1086,15 @@ class _PlayerPaneState extends State<_PlayerPane> {
                                     child: Slider(
                                       padding: EdgeInsets.zero,
                                       value: pos,
-                                      max: math.max(1, total).toDouble(),
+                                      max: max,
+                                      // How far the stream has buffered.
+                                      secondaryTrackValue: p
+                                          .state
+                                          .buffer
+                                          .inMilliseconds
+                                          .toDouble()
+                                          .clamp(0.0, max),
+                                      secondaryActiveColor: Colors.white38,
                                       onChanged: total > 0
                                           ? (v) => setState(() => drag = v)
                                           : null,
@@ -793,6 +1109,23 @@ class _PlayerPaneState extends State<_PlayerPane> {
                                   ),
                                   Row(
                                     children: [
+                                      IconButton(
+                                        tooltip: playing.data == true
+                                            ? '暂停'
+                                            : '播放',
+                                        color: Colors.white,
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: () {
+                                          p.playOrPause();
+                                          _reveal();
+                                        },
+                                        icon: Icon(
+                                          playing.data == true
+                                              ? Icons.pause
+                                              : Icons.play_arrow,
+                                          size: 20,
+                                        ),
+                                      ),
                                       Expanded(
                                         child: Text(
                                           '${_time(Duration(milliseconds: pos.round()))} / ${_time(p.state.duration)}',
@@ -809,6 +1142,7 @@ class _PlayerPaneState extends State<_PlayerPane> {
                                             ? '取消静音'
                                             : '静音',
                                         color: Colors.white,
+                                        visualDensity: VisualDensity.compact,
                                         onPressed: () async {
                                           await p.setVolume(
                                             p.state.volume == 0 ? 100 : 0,
@@ -822,60 +1156,25 @@ class _PlayerPaneState extends State<_PlayerPane> {
                                           size: 18,
                                         ),
                                       ),
-                                      PopupMenuButton<double>(
+                                      PlayerChip(
+                                        label: '${_rate(p.state.rate)}×',
                                         tooltip: '播放速度',
-                                        onSelected: (v) async {
-                                          await p.setRate(v);
-                                          if (mounted) setState(() {});
-                                        },
-                                        itemBuilder: (_) => [
-                                          for (final v in playerSpeeds)
-                                            PopupMenuItem(
-                                              value: v,
-                                              child: Text('$v×'),
-                                            ),
-                                        ],
-                                        child: Padding(
-                                          padding: const EdgeInsets.all(6),
-                                          child: Text(
-                                            '${p.state.rate}×',
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                            ),
-                                          ),
-                                        ),
+                                        onPressed: () =>
+                                            _openPanel(_Panel.speed),
                                       ),
-                                      PopupMenuButton<int>(
-                                        tooltip: '清晰度',
-                                        enabled: widget.onQuality != null,
-                                        onSelected: widget.onQuality,
-                                        itemBuilder: (_) => [
-                                          for (
-                                            var i = 0;
-                                            i < widget.sources.length;
-                                            i++
-                                          )
-                                            PopupMenuItem(
-                                              value: i,
-                                              child: Text(
-                                                widget.sources[i].label,
-                                              ),
-                                            ),
-                                        ],
-                                        child: Padding(
-                                          padding: const EdgeInsets.all(6),
-                                          child: Text(
+                                      PlayerChip(
+                                        label:
                                             widget.sources[widget.index].label,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                            ),
-                                          ),
-                                        ),
+                                        tooltip: '清晰度',
+                                        onPressed: widget.onQuality == null
+                                            ? null
+                                            : () => _openPanel(_Panel.quality),
                                       ),
                                       IconButton(
                                         tooltip: widget.fullscreen
                                             ? '退出全屏'
                                             : '全屏',
+                                        visualDensity: VisualDensity.compact,
                                         onPressed: widget.onFullscreen,
                                         icon: Icon(
                                           widget.fullscreen
@@ -889,6 +1188,28 @@ class _PlayerPaneState extends State<_PlayerPane> {
                                 ],
                               );
                             },
+                          ),
+                        ),
+                      ),
+                    if (panel != null)
+                      Positioned.fill(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: _closePanel,
+                        ),
+                      ),
+                    if (p != null)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: AnimatedSlide(
+                          offset: panel == null
+                              ? const Offset(1.05, 0)
+                              : Offset.zero,
+                          duration: const Duration(milliseconds: 200),
+                          curve: Curves.easeOut,
+                          child: IgnorePointer(
+                            ignoring: panel == null,
+                            child: _sidePanel(p),
                           ),
                         ),
                       ),
@@ -988,43 +1309,297 @@ class _DetailTabs extends StatelessWidget {
                       ),
                   ],
                 ),
-              for (final group in [
-                ('系列影片', detail.episodes),
-                if (showRelated) ('相关影片', detail.related),
-              ])
-                if (group.$2.isNotEmpty) ...[
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Text(
-                      group.$1,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
+              if (detail.episodes.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                _SectionHeader(
+                  '系列影片',
+                  subtitle: detail.seriesName,
+                  action: TextButton(
+                    onPressed: () => _showSeries(context, detail, onVideo),
+                    child: const Text('更多'),
                   ),
-                  for (final video in group.$2)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      selected: video.id == item.id,
-                      subtitle: video.id == item.id ? const Text('现正播放') : null,
-                      leading: SizedBox(
-                        width: 86,
-                        height: 52,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Cover(video.cover),
-                        ),
+                ),
+                LayoutBuilder(
+                  builder: (context, box) {
+                    final counts =
+                        LibraryScope.maybeOf(context)?.cardCounts ??
+                        const [1.5, 2.1, 4.1, 5.1];
+                    final width = box.maxWidth;
+                    final count = width < 350
+                        ? counts[0]
+                        : width < 600
+                        ? counts[1]
+                        : width < 840
+                        ? counts[2]
+                        : counts[3];
+                    final cardWidth = (width - 32 - 8 * (count - 1)) / count;
+                    final first = detail.episodes.first;
+                    return SizedBox(
+                      height:
+                          cardWidth / VideoTile.ratio(first) +
+                          (first.portrait ? 50 : 87),
+                      child: VideoShelf(
+                        detail.episodes,
+                        cardWidth: cardWidth,
+                        playingId: item.id,
+                        onOpen: onVideo,
                       ),
-                      title: Text(
-                        video.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                    );
+                  },
+                ),
+              ],
+              if (showRelated && detail.related.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                const _SectionHeader('相关影片'),
+                LayoutBuilder(
+                  builder: (context, box) {
+                    final first = detail.related.first;
+                    // Adaptive columns, like the original's minimum card width.
+                    final count = math.max(
+                      2,
+                      ((box.maxWidth + 8) / ((first.portrait ? 110 : 180) + 8))
+                          .floor(),
+                    );
+                    final w = (box.maxWidth - (count - 1) * 8) / count;
+                    return GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      padding: EdgeInsets.zero,
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: count,
+                        crossAxisSpacing: 8,
+                        mainAxisSpacing: 8,
+                        mainAxisExtent:
+                            w / VideoTile.ratio(first) +
+                            (first.portrait ? 50 : 87),
                       ),
-                      onTap: video.id == item.id ? null : () => onVideo(video),
-                    ),
-                ],
+                      itemCount: detail.related.length,
+                      itemBuilder: (_, i) => VideoTile(
+                        detail.related[i],
+                        playing: detail.related[i].id == item.id,
+                        onTap: () => onVideo(detail.related[i]),
+                      ),
+                    );
+                  },
+                ),
+              ],
             ],
           ),
         ),
       ],
+    );
+  }
+}
+
+/// The full series list in a bottom sheet, opened at the current video.
+void _showSeries(
+  BuildContext context,
+  VideoDetail detail,
+  ValueChanged<VideoItem> onVideo,
+) {
+  final current = detail.item.id;
+  final videos = detail.episodes;
+  final index = math.max(0, videos.indexWhere((v) => v.id == current));
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    constraints: const BoxConstraints(maxWidth: 640),
+    builder: (context) {
+      final colors = Theme.of(context).colorScheme;
+      final text = Theme.of(context).textTheme;
+      return SizedBox(
+        height: MediaQuery.sizeOf(context).height * .6,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('系列影片', style: text.headlineSmall),
+                        if (detail.seriesName.isNotEmpty)
+                          Text(
+                            detail.seriesName,
+                            style: text.bodyMedium?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    '(${videos.length})',
+                    style: text.titleMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView.builder(
+                controller: ScrollController(
+                  initialScrollOffset: index * _seriesRowHeight,
+                ),
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                itemExtent: _seriesRowHeight,
+                itemCount: videos.length,
+                itemBuilder: (context, i) {
+                  final video = videos[i];
+                  final playing = video.id == current;
+                  final meta = playing
+                      ? colors.onPrimaryContainer.withValues(alpha: .75)
+                      : colors.onSurfaceVariant;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Material(
+                      color: playing
+                          ? colors.primaryContainer.withValues(alpha: .65)
+                          : colors.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: playing
+                            ? null
+                            : () {
+                                Navigator.pop(context);
+                                onVideo(video);
+                              },
+                        child: Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 100,
+                                height: 66,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Cover(video.cover),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Text(
+                                      video.title,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: text.titleSmall?.copyWith(
+                                        color: playing
+                                            ? colors.onPrimaryContainer
+                                            : colors.onSurface,
+                                      ),
+                                    ),
+                                    if (video.artist.isNotEmpty)
+                                      Text(
+                                        video.artist,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: text.bodySmall?.copyWith(
+                                          color: meta,
+                                        ),
+                                      ),
+                                    if (video.duration.isNotEmpty)
+                                      Row(
+                                        children: [
+                                          Icon(
+                                            Icons.schedule,
+                                            size: 13,
+                                            color: meta,
+                                          ),
+                                          const SizedBox(width: 3),
+                                          Text(
+                                            video.duration,
+                                            style: text.bodySmall?.copyWith(
+                                              color: meta,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              if (playing)
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 10),
+                                  child: Text(
+                                    '现正播放',
+                                    style: text.labelMedium?.copyWith(
+                                      fontWeight: FontWeight.bold,
+                                      color: colors.primary,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+// Fits a two-line title, the artist and the duration beside the cover.
+const _seriesRowHeight = 104.0;
+
+/// Section title with an optional subtitle and action, over a divider.
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader(this.title, {this.subtitle = '', this.action});
+  final String title, subtitle;
+  final Widget? action;
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.only(left: 6, bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: text.titleLarge?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    if (subtitle.isNotEmpty)
+                      Text(
+                        subtitle,
+                        style: text.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              ?action,
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Divider(height: 1),
+        ],
+      ),
     );
   }
 }

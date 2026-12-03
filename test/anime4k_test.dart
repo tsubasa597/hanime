@@ -12,7 +12,6 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 class RecordingMpv extends Fake implements NativePlayer {
   final commands = <List<String>>[];
-  String readback = '';
 
   @override
   Future<void> command(
@@ -22,14 +21,12 @@ class RecordingMpv extends Fake implements NativePlayer {
     commands.add(args);
   }
 
+  // Reading back blocks the UI thread while mpv compiles the shaders.
   @override
   Future<String> getProperty(
     String name, {
     bool waitForInitialization = true,
-  }) async {
-    expect(name, 'glsl-shaders');
-    return readback;
-  }
+  }) => fail('applyTo must not read mpv properties');
 }
 
 class VideoTracks extends PlatformPlayer {
@@ -98,14 +95,14 @@ void main() {
     }
   });
 
-  test('mpv 整组替换着色器，支持路径分隔符，关闭时清空并校验结果', () async {
+  test('mpv 整组替换着色器，支持路径分隔符，关闭时清空，缺文件时不发送', () async {
     final player = RecordingMpv();
     final separator = Platform.isWindows ? ';' : ':';
     final root = '目录$separator 示例/';
     String resolve(String uri) => root + uri.substring('asset:///'.length);
+    bool present(String _) => true;
     for (final mode in [Anime4kMode.performance, Anime4kMode.quality]) {
-      player.readback = mode.assets.map((a) => root + a).join(',');
-      await mode.applyTo(player, resolveAsset: resolve);
+      await mode.applyTo(player, resolveAsset: resolve, exists: present);
       final expectedRoot = '目录\\$separator 示例/';
       expect(player.commands.last, [
         'change-list',
@@ -114,14 +111,17 @@ void main() {
         mode.assets.map((a) => expectedRoot + a).join(separator),
       ]);
     }
-    player.readback = '';
     await Anime4kMode.off.applyTo(player, resolveAsset: resolve);
     expect(player.commands.last, ['change-list', 'glsl-shaders', 'clr', '']);
+    final count = player.commands.length;
     await expectLater(
-      Anime4kMode.quality.applyTo(player, resolveAsset: resolve),
+      Anime4kMode.quality.applyTo(
+        player,
+        resolveAsset: resolve,
+        exists: (p) => !p.endsWith('Restore_CNN_VL.glsl'),
+      ),
       throwsStateError,
     );
-    final count = player.commands.length;
     await expectLater(
       Anime4kMode.performance.applyTo(
         player,
@@ -135,8 +135,13 @@ void main() {
   test('输出纹理适应实际显示像素、黑边、旋转及切换视频时的空尺寸', () {
     const video = VideoParams(dw: 640, dh: 360);
     expect(
+      anime4kOutputSize(const Size(800, 600), 1, video),
+      const Size(800, 450),
+    );
+    // Capped at twice the source: 1600 × 900 would need a second upscale.
+    expect(
       anime4kOutputSize(const Size(800, 600), 2, video),
-      const Size(1600, 900),
+      const Size(1280, 720),
     );
     expect(
       anime4kOutputSize(const Size(350, 180), 1, video),
@@ -155,44 +160,6 @@ void main() {
       isNull,
     );
     expect(anime4kOutputSize(Size.zero, 2, video), isNull);
-  });
-
-  testWidgets('播放器菜单可以切换两档增强并回到关闭', (tester) async {
-    var mode = Anime4kMode.off;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: StatefulBuilder(
-            builder: (_, setState) => Anime4kMenu(
-              mode: mode,
-              onSelected: (value) => setState(() => mode = value),
-            ),
-          ),
-        ),
-      ),
-    );
-    for (final choice in [
-      Anime4kMode.performance,
-      Anime4kMode.quality,
-      Anime4kMode.off,
-    ]) {
-      await tester.tap(find.byTooltip('Anime4K'));
-      await tester.pumpAndSettle();
-      final selected = tester
-          .widgetList<CheckedPopupMenuItem<Anime4kMode>>(
-            find.byType(CheckedPopupMenuItem<Anime4kMode>),
-          )
-          .where((item) => item.checked)
-          .single;
-      expect(selected.value, mode);
-      await tester.tap(
-        find.byWidgetPredicate(
-          (w) => w is CheckedPopupMenuItem<Anime4kMode> && w.value == choice,
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(mode, choice);
-    }
   });
 
   testWidgets(

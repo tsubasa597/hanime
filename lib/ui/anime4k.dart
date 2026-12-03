@@ -8,50 +8,6 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../player/anime4k.dart';
 
-class Anime4kMenu extends StatelessWidget {
-  const Anime4kMenu({super.key, required this.mode, required this.onSelected});
-  final Anime4kMode mode;
-  final ValueChanged<Anime4kMode>? onSelected;
-
-  @override
-  Widget build(BuildContext context) => PopupMenuButton<Anime4kMode>(
-    tooltip: 'Anime4K',
-    enabled: onSelected != null,
-    initialValue: mode,
-    onSelected: onSelected,
-    itemBuilder: (_) => [
-      for (final option in Anime4kMode.values)
-        CheckedPopupMenuItem(
-          value: option,
-          checked: mode == option,
-          child: Text(option.label),
-        ),
-    ],
-    child: Padding(
-      padding: const EdgeInsets.all(6),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: mode == Anime4kMode.off
-              ? Colors.black54
-              : Theme.of(context).colorScheme.primary,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-          child: Text(
-            'Anime4K',
-            style: TextStyle(
-              color: mode == Anime4kMode.off
-                  ? Colors.white
-                  : Theme.of(context).colorScheme.onPrimary,
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
 class Anime4kVideo extends StatefulWidget {
   const Anime4kVideo(
     this.controller, {

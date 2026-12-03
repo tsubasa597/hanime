@@ -31,11 +31,22 @@ enum Anime4kMode {
   Iterable<String> get assets =>
       _passes.map((p) => 'assets/shaders/Anime4K_$p.glsl');
 
+  /// Replaces mpv's shader list with this mode's passes.
+  ///
+  /// Nothing reads the result back: mpv answers property reads only after
+  /// its core is free, which can take seconds while the shaders compile, and
+  /// the read runs on the UI thread. Missing shader files are the failure
+  /// worth catching, so they are checked before mpv is asked.
   Future<void> applyTo(
     NativePlayer player, {
     String Function(String) resolveAsset = Media.normalizeURI,
+    bool Function(String) exists = _fileExists,
   }) async {
     final paths = [for (final asset in assets) resolveAsset('asset:///$asset')];
+    final missing = paths.where((p) => !exists(p));
+    if (missing.isNotEmpty) {
+      throw StateError('找不到 Anime4K 着色器：${missing.first}');
+    }
     final separator = Platform.isWindows ? ';' : ':';
     final list = paths
         .map((p) => p.replaceAll(separator, '\\$separator'))
@@ -46,15 +57,10 @@ enum Anime4kMode {
       paths.isEmpty ? 'clr' : 'set',
       list,
     ]);
-    // media_kit's command() logs mpv errors without throwing.
-    final active = await player.getProperty('glsl-shaders');
-    if (active != paths.join(',') &&
-        active != list &&
-        active != paths.join(separator)) {
-      throw StateError('mpv 未能应用 Anime4K 着色器。');
-    }
   }
 }
+
+bool _fileExists(String path) => File(path).existsSync();
 
 Size? videoDisplaySize(VideoParams params) {
   final width = params.dw ?? 0;
@@ -66,12 +72,19 @@ Size? videoDisplaySize(VideoParams params) {
       : Size(width.toDouble(), height.toDouble());
 }
 
+/// Largest output size, relative to the source, that Anime4K renders at.
+const maxAnime4kScale = 2.0;
+
 Size? anime4kOutputSize(Size viewport, double pixelRatio, VideoParams params) {
   final source = videoDisplaySize(params);
   if (source == null || viewport.isEmpty) return null;
-  final scale =
-      math.min(viewport.width / source.width, viewport.height / source.height) *
-      pixelRatio;
+  // Past twice the source the presets run a second, four times dearer CNN
+  // upscale; that pass saturates the GPU and stalls the whole app.
+  final scale = math.min(
+    math.min(viewport.width / source.width, viewport.height / source.height) *
+        pixelRatio,
+    maxAnime4kScale,
+  );
   return Size(
     math.max(1, (source.width * scale).round()).toDouble(),
     math.max(1, (source.height * scale).round()).toDouble(),

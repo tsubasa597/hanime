@@ -81,9 +81,13 @@ class VideoDetail {
     this.liked = false,
     this.lists = const [],
     this.subscription,
+    this.seriesName = '',
   });
   final VideoItem item;
   final String subtitle, description, artistAvatar;
+
+  /// Name of the playlist the [episodes] come from; may be empty.
+  final String seriesName;
   final List<String> tags;
   final List<Source> sources;
   final List<VideoItem> related, episodes;
@@ -579,6 +583,15 @@ class Catalog {
             ),
       ],
       subscription: _subscription(doc.getElementById('video-subscribe-form')),
+      seriesName:
+          (doc.querySelector('#playlist-top-block h4 a') ??
+                  doc.querySelector(
+                    '#video-playlist-wrapper div > div > h4, '
+                    '.video-playlist-wrapper div > div > h4',
+                  ))
+              ?.text
+              .trim() ??
+          '',
     );
   }
 

@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -426,8 +425,8 @@ class _HomeFeed extends StatelessWidget {
                   height:
                       cardWidth / VideoTile.ratio(section.videos.first) +
                       (section.videos.first.portrait ? 50 : 87),
-                  child: _Shelf(
-                    section,
+                  child: VideoShelf(
+                    section.videos,
                     cardWidth: cardWidth,
                     onOpen: (video) => openWatch(context, library, video.id),
                   ),
@@ -439,84 +438,6 @@ class _HomeFeed extends StatelessWidget {
               padding: EdgeInsets.all(32),
               child: MessageView('首页暂无视频'),
             ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Shelf extends StatefulWidget {
-  const _Shelf(this.section, {required this.cardWidth, required this.onOpen});
-  final Section section;
-  final double cardWidth;
-  final ValueChanged<VideoItem> onOpen;
-  @override
-  State<_Shelf> createState() => _ShelfState();
-}
-
-class _ShelfState extends State<_Shelf> {
-  final controller = ScrollController();
-  bool hovering = false;
-  @override
-  void dispose() {
-    controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    void slide(int direction) => controller.animateTo(
-      (controller.offset + direction * (widget.cardWidth + 8) * 2)
-          .clamp(0, controller.position.maxScrollExtent)
-          .toDouble(),
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOut,
-    );
-    return MouseRegion(
-      onEnter: (_) => setState(() => hovering = true),
-      onExit: (_) => setState(() => hovering = false),
-      child: Stack(
-        children: [
-          ScrollConfiguration(
-            behavior: ScrollConfiguration.of(context).copyWith(
-              scrollbars: false,
-              dragDevices: {
-                PointerDeviceKind.mouse,
-                PointerDeviceKind.touch,
-                PointerDeviceKind.trackpad,
-              },
-            ),
-            child: ListView.separated(
-              controller: controller,
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              itemCount: widget.section.videos.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (_, i) {
-                final video = widget.section.videos[i];
-                return SizedBox(
-                  width: widget.cardWidth,
-                  child: VideoTile(video, onTap: () => widget.onOpen(video)),
-                );
-              },
-            ),
-          ),
-          if (hovering &&
-              controller.hasClients &&
-              controller.position.maxScrollExtent > 0)
-            for (final direction in [-1, 1])
-              Align(
-                alignment: direction < 0
-                    ? Alignment.centerLeft
-                    : Alignment.centerRight,
-                child: IconButton.filledTonal(
-                  tooltip: direction < 0 ? '向左滚动' : '向右滚动',
-                  onPressed: () => slide(direction),
-                  icon: Icon(
-                    direction < 0 ? Icons.chevron_left : Icons.chevron_right,
-                  ),
-                ),
-              ),
         ],
       ),
     );

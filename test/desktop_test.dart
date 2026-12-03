@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hanime/data/session.dart';
 import 'package:hanime/main.dart';
 import 'package:hanime/ui/library_pages.dart';
+import 'package:hanime/ui/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -68,9 +69,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(find.text('简介')).dx, greaterThan(750));
     expect(find.text('留言'), findsNothing);
-    final current = find.widgetWithText(ListTile, '现正播放');
+    final shelf = find.byType(VideoShelf);
     await tester.scrollUntilVisible(
-      current,
+      shelf,
       200,
       scrollable: find
           .descendant(
@@ -82,12 +83,22 @@ void main() {
           )
           .first,
     );
-    expect(tester.widget<ListTile>(current).selected, true);
-    expect(tester.widget<ListTile>(current).onTap, isNull);
-    expect(
-      tester.widget<ListTile>(find.widgetWithText(ListTile, '第二集')).selected,
-      false,
+    final tiles = tester.widgetList<VideoTile>(
+      find.descendant(of: shelf, matching: find.byType(VideoTile)),
     );
+    expect({for (final t in tiles) t.item.title: t.playing}, {
+      '示例影片': true,
+      '第二集': false,
+    });
+    expect(find.text('现正播放'), findsOneWidget);
+    expect(find.text('示例系列'), findsOneWidget);
+    await tester.tap(find.text('更多'));
+    await tester.pumpAndSettle();
+    expect(find.text('(2)'), findsOneWidget);
+    expect(find.text('现正播放'), findsNWidgets(2));
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(find.text('(2)'), findsNothing);
     tester.view.physicalSize = const Size(390, 720);
     await tester.pumpAndSettle();
     expect(
