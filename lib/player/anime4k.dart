@@ -28,8 +28,30 @@ enum Anime4kMode {
   final String label;
   final List<String> _passes;
 
-  Iterable<String> get assets =>
-      _passes.map((p) => 'assets/shaders/Anime4K_$p.glsl');
+  /// The original's presets, run on desktop.
+  Iterable<String> get assets => _files(_passes);
+
+  /// Shaders for this mode on a phone, for a source [sourceHeight] tall
+  /// (0 when unknown).
+  ///
+  /// Phone GPUs cannot keep up with the desktop presets: the M and VL
+  /// networks stall the picture while the audio goes on. Phones run one
+  /// lighter restore and one x2 upscale instead, and skip the restore for
+  /// 1080p and taller sources, where it runs on every source pixel and a
+  /// phone screen shows little of what it adds.
+  Iterable<String> mobileAssets(int sourceHeight) {
+    final light = this == performance;
+    return _files([
+      if (this != off) ...[
+        'Clamp_Highlights',
+        if (sourceHeight < 1080) light ? 'Restore_CNN_S' : 'Restore_CNN_M',
+        light ? 'Upscale_CNN_x2_S' : 'Upscale_CNN_x2_M',
+      ],
+    ]);
+  }
+
+  static Iterable<String> _files(List<String> passes) =>
+      passes.map((p) => 'assets/shaders/Anime4K_$p.glsl');
 
   /// Replaces mpv's shader list with this mode's passes.
   ///
@@ -37,12 +59,19 @@ enum Anime4kMode {
   /// its core is free, which can take seconds while the shaders compile, and
   /// the read runs on the UI thread. Missing shader files are the failure
   /// worth catching, so they are checked before mpv is asked.
+  ///
+  /// [mobile] picks [mobileAssets] for a source [sourceHeight] tall.
   Future<void> applyTo(
     NativePlayer player, {
+    bool? mobile,
+    int sourceHeight = 0,
     String Function(String) resolveAsset = Media.normalizeURI,
     bool Function(String) exists = _fileExists,
   }) async {
-    final paths = [for (final asset in assets) resolveAsset('asset:///$asset')];
+    final files = (mobile ?? (Platform.isAndroid || Platform.isIOS))
+        ? mobileAssets(sourceHeight)
+        : assets;
+    final paths = [for (final asset in files) resolveAsset('asset:///$asset')];
     final missing = paths.where((p) => !exists(p));
     if (missing.isNotEmpty) {
       throw StateError('找不到 Anime4K 着色器：${missing.first}');

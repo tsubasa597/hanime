@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/catalog.dart';
@@ -670,5 +672,197 @@ class _VideoShelfState extends State<VideoShelf> {
         ],
       ),
     );
+  }
+}
+
+/// Tag chips that fold to [collapsedLines] rows, ending with an arrow that
+/// unfolds them, as the original's tag group does.
+class CollapsibleTags extends StatefulWidget {
+  const CollapsibleTags(
+    this.tags, {
+    super.key,
+    required this.onTap,
+    this.collapsedLines = 2,
+  });
+  final List<String> tags;
+  final ValueChanged<String> onTap;
+  final int collapsedLines;
+  @override
+  State<CollapsibleTags> createState() => _CollapsibleTagsState();
+}
+
+class _CollapsibleTagsState extends State<CollapsibleTags> {
+  bool expanded = false;
+
+  @override
+  void didUpdateWidget(CollapsibleTags old) {
+    super.didUpdateWidget(old);
+    if (!listEquals(old.tags, widget.tags)) expanded = false;
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedSize(
+    duration: const Duration(milliseconds: 240),
+    alignment: Alignment.topCenter,
+    child: _TagFlow(
+      lines: widget.collapsedLines,
+      expanded: expanded,
+      children: [
+        for (final tag in widget.tags)
+          ActionChip(label: Text(tag), onPressed: () => widget.onTap(tag)),
+        IconButton(
+          tooltip: expanded ? '收起' : '展开',
+          onPressed: () => setState(() => expanded = !expanded),
+          icon: AnimatedRotation(
+            turns: expanded ? .5 : 0,
+            duration: const Duration(milliseconds: 240),
+            child: const Icon(Icons.keyboard_arrow_down),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Lays chips out in rows; the last child is the fold toggle, shown only
+/// when the chips need more than the collapsed rows.
+class _TagFlow extends MultiChildRenderObjectWidget {
+  const _TagFlow({
+    required this.lines,
+    required this.expanded,
+    required super.children,
+  });
+
+  /// Rows shown while folded.
+  final int lines;
+  final bool expanded;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderTagFlow(lines, expanded);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderTagFlow renderObject) {
+    renderObject
+      ..lines = lines
+      ..expanded = expanded;
+  }
+}
+
+class _TagFlowData extends ContainerBoxParentData<RenderBox> {
+  bool shown = false;
+}
+
+class _RenderTagFlow extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _TagFlowData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _TagFlowData> {
+  _RenderTagFlow(this._lines, this._expanded);
+
+  static const _spacing = 8.0;
+
+  int _lines;
+  set lines(int value) {
+    if (value == _lines) return;
+    _lines = value;
+    markNeedsLayout();
+  }
+
+  bool _expanded;
+  set expanded(bool value) {
+    if (value == _expanded) return;
+    _expanded = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _TagFlowData) child.parentData = _TagFlowData();
+  }
+
+  /// Positions [boxes] in rows [width] wide; returns the offsets, the
+  /// number of rows and the height.
+  (List<Offset>, int, double) _flow(List<RenderBox> boxes, double width) {
+    final offsets = <Offset>[];
+    var x = 0.0, y = 0.0, line = 0.0, lines = boxes.isEmpty ? 0 : 1;
+    for (final box in boxes) {
+      final size = box.size;
+      if (x > 0 && x + size.width > width) {
+        y += line + _spacing;
+        x = 0;
+        line = 0;
+        lines++;
+      }
+      offsets.add(Offset(x, y));
+      line = math.max(line, size.height);
+      x += size.width + _spacing;
+    }
+    return (offsets, lines, boxes.isEmpty ? 0 : y + line);
+  }
+
+  @override
+  void performLayout() {
+    final width = constraints.maxWidth;
+    final children = getChildrenAsList();
+    for (final child in children) {
+      child.layout(BoxConstraints(maxWidth: width), parentUsesSize: true);
+      (child.parentData! as _TagFlowData).shown = false;
+    }
+    if (children.isEmpty) {
+      size = constraints.smallest;
+      return;
+    }
+    final chips = children.sublist(0, children.length - 1);
+    final toggle = children.last;
+    var shown = chips;
+    if (_flow(chips, width).$2 > _lines) {
+      // Folded: as many chips as fit in the rows together with the toggle.
+      var count = chips.length;
+      while (!_expanded &&
+          count > 0 &&
+          _flow([...chips.take(count), toggle], width).$2 > _lines) {
+        count--;
+      }
+      shown = [...chips.take(count), toggle];
+    }
+    final (offsets, _, height) = _flow(shown, width);
+    for (var i = 0; i < shown.length; i++) {
+      final data = shown[i].parentData! as _TagFlowData;
+      data
+        ..shown = true
+        ..offset = offsets[i];
+    }
+    size = constraints.constrain(Size(width, height));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    for (final child in getChildrenAsList()) {
+      final data = child.parentData! as _TagFlowData;
+      if (data.shown) context.paintChild(child, data.offset + offset);
+    }
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    for (final child in getChildrenAsList().reversed) {
+      final data = child.parentData! as _TagFlowData;
+      if (!data.shown) continue;
+      final hit = result.addWithPaintOffset(
+        offset: data.offset,
+        position: position,
+        hitTest: (result, transformed) =>
+            child.hitTest(result, position: transformed),
+      );
+      if (hit) return true;
+    }
+    return false;
+  }
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
+    for (final child in getChildrenAsList()) {
+      if ((child.parentData! as _TagFlowData).shown) visitor(child);
+    }
   }
 }

@@ -192,6 +192,15 @@ class _WatchBodyState extends State<_WatchBody> {
         ),
         play: play,
       );
+      // Phones choose shaders by the source height.
+      final native = engine.platform;
+      if (anime4k != Anime4kMode.off && _mobile && native is NativePlayer) {
+        try {
+          await anime4k.applyTo(native, sourceHeight: _sourceHeight);
+        } catch (_) {
+          // The shaders loaded for the previous source stay in place.
+        }
+      }
     } catch (_) {
       if (mounted) setState(() => playbackError = '无法打开此视频源。');
     } finally {
@@ -215,12 +224,47 @@ class _WatchBodyState extends State<_WatchBody> {
     await engine.setRate(widget.library.playerSpeed);
   }
 
+  /// Height of the playing source from its label, such as 1080 for 1080p.
+  int get _sourceHeight => quality < detail.sources.length
+      ? int.tryParse(
+              RegExp(r'^\d+').stringMatch(detail.sources[quality].label) ?? '',
+            ) ??
+            0
+      : 0;
+
   Future<void> _setAnime4k(Anime4kMode mode) async {
     final native = player?.platform;
-    if (changingAnime4k || mode == anime4k || native is! NativePlayer) return;
+    final output = controller;
+    if (changingAnime4k ||
+        mode == anime4k ||
+        native is! NativePlayer ||
+        output == null) {
+      return;
+    }
     setState(() => changingAnime4k = true);
     try {
-      await mode.applyTo(native);
+      // On Android a surface resize rebuilds mpv's renderer, compiling every
+      // loaded shader again and seeking. Resize while no shaders are loaded:
+      // before loading them, and after clearing them.
+      final android = Platform.isAndroid;
+      final display = displaySizeOf(context);
+      Size? surface() => androidSurfaceSize(
+        display,
+        native.state.videoParams,
+        enabled: mode != Anime4kMode.off,
+      );
+      if (android && anime4k == Anime4kMode.off) {
+        if (surface() case final size?) {
+          await setAndroidSurfaceSize(output, size);
+        }
+      }
+      if (!mounted) return;
+      await mode.applyTo(native, sourceHeight: _sourceHeight);
+      if (android && mode == Anime4kMode.off && mounted) {
+        if (surface() case final size?) {
+          await setAndroidSurfaceSize(output, size);
+        }
+      }
       if (mounted) setState(() => anime4k = mode);
     } catch (_) {
       if (mounted) {
@@ -415,7 +459,12 @@ class _WatchBodyState extends State<_WatchBody> {
         child: Column(
           children: [
             SizedBox(
-              height: math.min(mainWidth * 9 / 16, box.maxHeight * .62),
+              // The original's fixed player heights: 250 on phones; 400 on
+              // tablets, 500 with the related list folded away.
+              height: math.min(
+                wide ? (collapsed ? 500.0 : 400.0) : 250.0,
+                box.maxHeight * .62,
+              ),
               child: _picture(),
             ),
             Expanded(child: info),
@@ -1266,7 +1315,8 @@ class _DetailTabs extends StatelessWidget {
         ),
         Expanded(
           child: ListView(
-            padding: const EdgeInsets.all(10),
+            // The original's intro list padding.
+            padding: const EdgeInsets.fromLTRB(6, 12, 6, 24),
             children: [
               if (item.artist.isNotEmpty)
                 _ArtistCard(detail: detail, api: api, onSearch: onSearch),
@@ -1298,17 +1348,10 @@ class _DetailTabs extends StatelessWidget {
                     child: SelectableText(detail.description),
                   ),
                 ),
-              if (detail.tags.isNotEmpty)
-                Wrap(
-                  spacing: 5,
-                  children: [
-                    for (final tag in detail.tags)
-                      ActionChip(
-                        label: Text(tag),
-                        onPressed: () => onSearch(tag),
-                      ),
-                  ],
-                ),
+              if (detail.tags.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                CollapsibleTags(detail.tags, onTap: onSearch),
+              ],
               if (detail.episodes.isNotEmpty) ...[
                 const SizedBox(height: 16),
                 _SectionHeader(
@@ -1354,10 +1397,11 @@ class _DetailTabs extends StatelessWidget {
                 LayoutBuilder(
                   builder: (context, box) {
                     final first = detail.related.first;
-                    // Adaptive columns, like the original's minimum card width.
+                    // Adaptive columns from the original's minimum card
+                    // widths: 145 for landscape covers, 95 for portrait.
                     final count = math.max(
                       2,
-                      ((box.maxWidth + 8) / ((first.portrait ? 110 : 180) + 8))
+                      ((box.maxWidth + 8) / ((first.portrait ? 95 : 145) + 8))
                           .floor(),
                     );
                     final w = (box.maxWidth - (count - 1) * 8) / count;
