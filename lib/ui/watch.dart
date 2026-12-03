@@ -555,15 +555,9 @@ class _PlayerPaneState extends State<_PlayerPane> {
   DateTime now = DateTime.now();
   Player? get engine => widget.controller?.player;
   bool get playable => engine != null && widget.sources.isNotEmpty;
-  /// Records why the controls change, to diagnose them hiding too early
-  /// (Settings › 诊断 › 播放日志).
-  void _trace(String text) => MpvLog.instance.add('info', 'controls', text);
-  bool? _lastShow;
-
   @override
   void initState() {
     super.initState();
-    _trace('创建（全屏 ${widget.fullscreen}）');
     if (engine != null) _reveal();
     // The clock only shows in fullscreen, which builds a new pane.
     if (widget.fullscreen) {
@@ -582,7 +576,6 @@ class _PlayerPaneState extends State<_PlayerPane> {
           engine?.state.playing == true &&
           drag == null &&
           panel == null) {
-        _trace('3 秒无操作，隐藏');
         setState(() => visible = false);
       }
     });
@@ -591,11 +584,9 @@ class _PlayerPaneState extends State<_PlayerPane> {
   void _tap() {
     if (locked) return _flashUnlock();
     if (visible && engine?.state.playing == true) {
-      _trace('点击画面，隐藏');
       timer?.cancel();
       setState(() => visible = false);
     } else {
-      _trace('点击画面，显示');
       _reveal();
     }
   }
@@ -657,7 +648,6 @@ class _PlayerPaneState extends State<_PlayerPane> {
       boostFrom = p.state.rate;
       p.setRate(boostFrom! * widget.longPressRate);
       HapticFeedback.mediumImpact();
-      _trace('长按倍速，隐藏');
       timer?.cancel();
       setState(() => visible = false);
     } else if (!on && boostFrom != null) {
@@ -700,7 +690,11 @@ class _PlayerPaneState extends State<_PlayerPane> {
     });
   }
 
+  /// Also runs as the drag's cancel callback, which Flutter fires when a
+  /// plain tap ends; that must not reveal the controls, or the tap's own
+  /// handler, arriving after the double-tap wait, hides them again.
   void _swipeEnd() {
+    if (swipeFrom == null) return;
     final target = swipeTarget;
     if (target != null) engine?.seek(target);
     setState(() {
@@ -730,14 +724,16 @@ class _PlayerPaneState extends State<_PlayerPane> {
     );
   }
 
-  void _volumeEnd() => setState(() {
-    volumeFrom = null;
-    gesture = null;
-  });
+  void _volumeEnd() {
+    if (volumeFrom == null) return;
+    setState(() {
+      volumeFrom = null;
+      gesture = null;
+    });
+  }
 
   @override
   void dispose() {
-    _trace('销毁');
     timer?.cancel();
     unlockTimer?.cancel();
     clockTimer?.cancel();
@@ -814,14 +810,6 @@ class _PlayerPaneState extends State<_PlayerPane> {
                     panel == null &&
                     boostFrom == null &&
                     (visible || playing.data != true || widget.error != null);
-                if (show != _lastShow) {
-                  _lastShow = show;
-                  _trace(
-                    '${show ? '显示' : '隐藏'}：visible $visible，'
-                    '播放 ${playing.data}，面板 $panel，'
-                    '倍速 ${boostFrom != null}，锁定 $locked',
-                  );
-                }
                 return Stack(
                   fit: StackFit.expand,
                   children: [
