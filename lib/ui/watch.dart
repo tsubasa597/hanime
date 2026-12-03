@@ -10,6 +10,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../data/catalog.dart';
 import '../data/session.dart';
 import '../player/anime4k.dart';
+import '../player/mpv_log.dart';
 import 'anime4k.dart';
 import 'library_pages.dart';
 import 'player_overlay.dart';
@@ -111,8 +112,17 @@ class _WatchBodyState extends State<_WatchBody> {
   void _initialize() {
     try {
       MediaKit.ensureInitialized();
-      final engine = Player();
+      // mpv warnings go to the in-app playback log (Settings) and logcat,
+      // for diagnosing playback and Anime4K problems on devices.
+      final engine = Player(
+        configuration: const PlayerConfiguration(logLevel: MPVLogLevel.warn),
+      );
       player = engine;
+      subscriptions.add(
+        engine.stream.log.listen(
+          (log) => MpvLog.instance.add(log.level, log.prefix, log.text),
+        ),
+      );
       final hwdec = widget.library.hwdec;
       controller = VideoController(
         engine,
@@ -180,6 +190,12 @@ class _WatchBodyState extends State<_WatchBody> {
       if (!mounted) return;
       if (!configured) await _configure(engine);
       if (!mounted) return;
+      MpvLog.instance.add(
+        'info',
+        'app',
+        '打开 ${detail.item.id} ${detail.sources[index].label}'
+            '（硬件解码 ${widget.library.hwdec}）',
+      );
       await engine.open(
         Media(
           detail.sources[index].url,
@@ -197,8 +213,9 @@ class _WatchBodyState extends State<_WatchBody> {
       if (anime4k != Anime4kMode.off && _mobile && native is NativePlayer) {
         try {
           await anime4k.applyTo(native, sourceHeight: _sourceHeight);
-        } catch (_) {
+        } catch (e) {
           // The shaders loaded for the previous source stay in place.
+          MpvLog.instance.add('error', 'app', 'Anime4K: $e');
         }
       }
     } catch (_) {
@@ -234,39 +251,14 @@ class _WatchBodyState extends State<_WatchBody> {
 
   Future<void> _setAnime4k(Anime4kMode mode) async {
     final native = player?.platform;
-    final output = controller;
-    if (changingAnime4k ||
-        mode == anime4k ||
-        native is! NativePlayer ||
-        output == null) {
-      return;
-    }
+    if (changingAnime4k || mode == anime4k || native is! NativePlayer) return;
     setState(() => changingAnime4k = true);
     try {
-      // On Android a surface resize rebuilds mpv's renderer, compiling every
-      // loaded shader again and seeking. Resize while no shaders are loaded:
-      // before loading them, and after clearing them.
-      final android = Platform.isAndroid;
-      final display = displaySizeOf(context);
-      Size? surface() => androidSurfaceSize(
-        display,
-        native.state.videoParams,
-        enabled: mode != Anime4kMode.off,
-      );
-      if (android && anime4k == Anime4kMode.off) {
-        if (surface() case final size?) {
-          await setAndroidSurfaceSize(output, size);
-        }
-      }
-      if (!mounted) return;
+      MpvLog.instance.add('info', 'app', 'Anime4K → ${mode.label}');
       await mode.applyTo(native, sourceHeight: _sourceHeight);
-      if (android && mode == Anime4kMode.off && mounted) {
-        if (surface() case final size?) {
-          await setAndroidSurfaceSize(output, size);
-        }
-      }
       if (mounted) setState(() => anime4k = mode);
-    } catch (_) {
+    } catch (e) {
+      MpvLog.instance.add('error', 'app', 'Anime4K: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('无法切换 Anime4K，请检查播放器着色器和图形驱动。')),

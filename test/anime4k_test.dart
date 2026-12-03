@@ -115,32 +115,6 @@ void main() {
     expect(Anime4kMode.off.mobileAssets(480), isEmpty);
   });
 
-  test('Android 输出尺寸按整块屏幕计算，不随窗口变化', () {
-    const display = Size(1080, 2400);
-    const video = VideoParams(dw: 1280, dh: 720);
-    expect(
-      androidSurfaceSize(display, video, enabled: true),
-      const Size(1920, 1080),
-    );
-    expect(
-      androidSurfaceSize(display, video, enabled: false),
-      const Size(1280, 720),
-    );
-    // Portrait sources fit the screen held upright.
-    expect(
-      androidSurfaceSize(
-        display,
-        const VideoParams(dw: 540, dh: 960),
-        enabled: true,
-      ),
-      const Size(1080, 1920),
-    );
-    expect(
-      androidSurfaceSize(display, const VideoParams(), enabled: true),
-      isNull,
-    );
-  });
-
   test('mpv 整组替换着色器，支持路径分隔符，关闭时清空，缺文件时不发送', () async {
     final player = RecordingMpv();
     final separator = Platform.isWindows ? ';' : ':';
@@ -255,9 +229,7 @@ void main() {
       addTearDown(controller.rect.dispose);
       tester.view.devicePixelRatio = 2;
       tester.view.physicalSize = const Size(1600, 1200);
-      tester.view.display.size = const Size(1600, 1200);
       addTearDown(tester.view.reset);
-      addTearDown(tester.view.display.reset);
       addTearDown(tracks.dispose);
       addTearDown(controller.notifier.dispose);
 
@@ -280,27 +252,23 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
       }
 
-      final sizes = android ? androidSizes : controller.sizes;
+      final sizes = controller.sizes;
       await show(width: 600, enabled: true);
-      // Android sizes for the 1600 × 1200 screen, the others for the widget.
-      expect(sizes.last, android ? (1600, 900) : (1200, 675));
+      // Android leaves the surface to media_kit: a resize there rebuilds
+      // mpv's renderer and seeks.
+      expect(sizes, android ? isEmpty : [(null, null), (1200, 675)]);
       sizes.clear();
       controller.rect.value = const Rect.fromLTWH(0, 0, 640, 360);
       tracks.resize(640, 360);
       await tester.pumpAndSettle();
       await tester.pump(const Duration(milliseconds: 100));
-      expect(sizes, [
-        if (!android) (null, null),
-        android ? (1280, 720) : (1200, 675),
-      ]);
+      expect(sizes, android ? isEmpty : [(null, null), (1200, 675)]);
       sizes.clear();
       await show(width: 400, enabled: true);
-      // Resizing on Android rebuilds mpv's renderer, so the widget size
-      // must not matter there.
       expect(sizes, android ? isEmpty : [(800, 450)]);
       await show(width: 400, enabled: false);
-      expect(sizes.last, android ? (640, 360) : (null, null));
-      expect(android ? controller.sizes : androidSizes, isEmpty);
+      expect(sizes.lastOrNull, android ? null : (null, null));
+      expect(androidSizes, isEmpty);
       await tester.pumpWidget(const SizedBox());
     },
     variant: TargetPlatformVariant({

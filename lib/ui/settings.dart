@@ -1,6 +1,8 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/session.dart';
+import '../player/mpv_log.dart';
 import 'library_pages.dart';
 import 'widgets.dart';
 
@@ -254,6 +256,19 @@ class SettingsPage extends StatelessWidget {
                     hint: '主机:端口，例如 127.0.0.1:7890。留空表示直连。',
                     value: library.proxy,
                     onSave: library.setProxy,
+                  ),
+                ),
+              ]),
+              _Group('诊断', [
+                ListTile(
+                  leading: const Icon(Icons.receipt_long_outlined),
+                  title: const Text('播放日志'),
+                  subtitle: const Text('mpv 最近的警告和错误，可复制后反馈'),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => MpvLogPage(MpvLog.instance),
+                    ),
                   ),
                 ),
               ]),
@@ -572,5 +587,64 @@ class _CategoryDialogState extends State<_CategoryDialog> {
         child: const Text('保存'),
       ),
     ],
+  );
+}
+
+/// The in-app playback log, newest last, with copy and clear.
+class MpvLogPage extends StatelessWidget {
+  const MpvLogPage(this.log, {super.key});
+  final MpvLog log;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: log,
+    builder: (context, _) {
+      final lines = log.lines;
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('播放日志'),
+          actions: [
+            IconButton(
+              tooltip: '复制全部',
+              icon: const Icon(Icons.copy_all_outlined),
+              onPressed: lines.isEmpty
+                  ? null
+                  : () async {
+                      await Clipboard.setData(
+                        ClipboardData(text: lines.join('\n')),
+                      );
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('已复制 ${lines.length} 条日志')),
+                      );
+                    },
+            ),
+            IconButton(
+              tooltip: '清空',
+              icon: const Icon(Icons.delete_outline),
+              onPressed: lines.isEmpty ? null : log.clear,
+            ),
+          ],
+        ),
+        body: lines.isEmpty
+            ? const Center(child: Text('暂无日志。播放视频后再来查看。'))
+            : SelectionArea(
+                child: ListView.builder(
+                  padding: const EdgeInsets.all(12),
+                  itemCount: lines.length,
+                  itemBuilder: (_, i) => Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      lines[i],
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+      );
+    },
   );
 }
