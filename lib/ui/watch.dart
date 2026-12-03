@@ -39,8 +39,10 @@ class WatchPage extends StatefulWidget {
 
 class _WatchPageState extends State<WatchPage> {
   late var detail = widget.library.api.video(widget.id);
-  void _reload() =>
-      setState(() => detail = widget.library.api.video(widget.id));
+  // A block body: an arrow would hand setState the Future it assigns.
+  void _reload() => setState(() {
+    detail = widget.library.api.video(widget.id);
+  });
   @override
   Widget build(BuildContext context) => Scaffold(
     // The body applies the safe area itself so fullscreen can ignore it.
